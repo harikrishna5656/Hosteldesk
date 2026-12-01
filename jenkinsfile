@@ -14,12 +14,6 @@ pipeline {
     buildDiscarder(logRotator(numToKeepStr: '10'))
   }
 
-  options {
-    timeout(time: 30, unit: 'MINUTES')
-    disableConcurrentBuilds()
-    buildDiscarder(logRotator(numToKeepStr: '10'))
-  }
-
   environment {
     DOCKER_REPO = 'hosteldesk/hostelpms'
     SERVER_IP   = '13.202.104.90'
