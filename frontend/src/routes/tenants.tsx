@@ -25,9 +25,16 @@ import {
   Clock,
   AlertTriangle,
   Wrench,
+  Loader2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { SectionHeader } from "@/components/ui-kit/SectionHeader";
+import {
+  TenantCardSkeleton,
+  TenantsGridSkeleton,
+  TenantsSkeleton,
+} from "@/components/ui-kit/PageSkeletons";
+import { useSectionTransition } from "@/hooks/use-section-transition";
 import { type Tenant, type Payment, formatINR } from "@/lib/mockData";
 import { useHostel } from "@/lib/hostelContext";
 import { API_URL } from "@/lib/apiConfig";
@@ -46,6 +53,7 @@ export const Route = createFileRoute("/tenants")({
       { name: "description", content: "Manage residents, rent cycles, advance refunds and checkouts." },
     ],
   }),
+  pendingComponent: TenantsSkeleton,
   component: TenantsPage,
 });
 
@@ -60,6 +68,9 @@ function TenantsPage() {
     activeHostel,
     hostels,
     isPortfolioView,
+    isInitialLoading,
+    isSwitchingHostel,
+    loadingStates,
   } = useHostel();
 
   const [q, setQ] = useState("");
@@ -70,6 +81,7 @@ function TenantsPage() {
   const [showAddHostel, setShowAddHostel] = useState(false);
   const [checkingOutTenant, setCheckingOutTenant] = useState<Tenant | null>(null);
   const [collectingRentTenant, setCollectingRentTenant] = useState<Tenant | null>(null);
+  const { isTransitioning: isSectionTransitioning, triggerTransition: triggerSectionTransition } = useSectionTransition(180);
 
   // Helper to find tenant's floor
   const getTenantRoom = (t: Tenant) => {
@@ -175,7 +187,7 @@ function TenantsPage() {
   };
 
   // Check-in submission
-  const handleAddTenant = (
+  const handleAddTenant = async (
     t: Tenant,
     options?: {
       collectAdvance?: boolean;
@@ -184,13 +196,13 @@ function TenantsPage() {
       rentMethod?: Payment["method"];
     }
   ) => {
-    addTenant(t);
+    await addTenant(t);
 
     const today = new Date().toISOString().slice(0, 10);
 
     // Record advance payment separately if selected
     if (options?.collectAdvance && t.advanceAmount && t.advanceAmount > 0) {
-      addPayment({
+      await addPayment({
         hostelId: t.hostelId,
         tenantName: t.name,
         roomNumber: t.roomNumber,
@@ -204,7 +216,7 @@ function TenantsPage() {
 
     // Record 1st month rent if collected upfront
     if (options?.collectRent && t.rentAmount > 0) {
-      addPayment({
+      await addPayment({
         hostelId: t.hostelId,
         tenantName: t.name,
         roomNumber: t.roomNumber,
@@ -223,7 +235,7 @@ function TenantsPage() {
   };
 
   // Collect Next Month / Current Due Rent
-  const handleCollectRent = (
+  const handleCollectRent = async (
     tenant: Tenant,
     amount: number,
     method: Payment["method"],
@@ -236,7 +248,7 @@ function TenantsPage() {
     const newCycleStart = cycle.isNextCycleDue ? cycle.nextCycleStart.toISOString().slice(0, 10) : cycle.cycleStart.toISOString().slice(0, 10);
     const newCycleEnd = cycle.isNextCycleDue ? cycle.nextCycleEnd.toISOString().slice(0, 10) : cycle.cycleEnd.toISOString().slice(0, 10);
 
-    updateTenant({
+    await updateTenant({
       ...tenant,
       paid: true,
       cycleStartDate: newCycleStart,
@@ -245,7 +257,7 @@ function TenantsPage() {
       remindersSent: 0,
     });
 
-    addPayment({
+    await addPayment({
       hostelId: tenant.hostelId,
       tenantName: tenant.name,
       roomNumber: tenant.roomNumber,
@@ -264,7 +276,7 @@ function TenantsPage() {
   };
 
   // Confirm Check-out with notice period validation & advance deduction
-  const handleConfirmCheckOut = (
+  const handleConfirmCheckOut = async (
     t: Tenant,
     refundAmount: number,
     maintenanceDeduction: number,
@@ -275,7 +287,7 @@ function TenantsPage() {
   ) => {
     const today = new Date().toISOString().slice(0, 10);
 
-    updateTenant({
+    await updateTenant({
       ...t,
       status: "left",
       advanceReturned: true,
@@ -289,7 +301,7 @@ function TenantsPage() {
 
     // Record advance refund payment if net refund amount > 0
     if (refundAmount > 0) {
-      addPayment({
+      await addPayment({
         hostelId: t.hostelId,
         tenantName: t.name,
         roomNumber: t.roomNumber,
@@ -308,6 +320,10 @@ function TenantsPage() {
     setCheckingOutTenant(null);
     setActive(null);
   };
+
+  if (isInitialLoading || isSwitchingHostel) {
+    return <TenantsSkeleton />;
+  }
 
   // If no hostels exist yet, guide user to create their first hostel
   if (hostels.length === 0) {
@@ -358,7 +374,10 @@ function TenantsPage() {
           </div>
           <div className="flex items-center gap-2.5">
             <button
-              onClick={() => setGroupByFloor((p) => !p)}
+              onClick={() => {
+                triggerSectionTransition();
+                setGroupByFloor((p) => !p);
+              }}
               className={`px-3 py-2 rounded-xl border text-xs font-semibold transition-colors flex items-center gap-1.5 ${
                 groupByFloor
                   ? "bg-[#0B0B0B] text-[#EEFF2E] border-[#0B0B0B] dark:bg-[#EEFF2E] dark:text-[#0B0B0B] dark:border-[#EEFF2E]"
@@ -383,7 +402,12 @@ function TenantsPage() {
           <div className="flex flex-wrap items-center gap-2 pt-1">
             <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mr-1">Floor:</span>
             <button
-              onClick={() => setSelectedFloor("all")}
+              onClick={() => {
+                if (selectedFloor !== "all") {
+                  triggerSectionTransition();
+                  setSelectedFloor("all");
+                }
+              }}
               className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all ${
                 selectedFloor === "all"
                   ? "bg-[#0B0B0B] text-[#EEFF2E] dark:bg-[#EEFF2E] dark:text-[#0B0B0B]"
@@ -397,7 +421,12 @@ function TenantsPage() {
               return (
                 <button
                   key={floor}
-                  onClick={() => setSelectedFloor(floor)}
+                  onClick={() => {
+                    if (selectedFloor !== floor) {
+                      triggerSectionTransition();
+                      setSelectedFloor(floor);
+                    }
+                  }}
                   className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all ${
                     selectedFloor === floor
                       ? "bg-[#0B0B0B] text-[#EEFF2E] dark:bg-[#EEFF2E] dark:text-[#0B0B0B]"
@@ -413,7 +442,9 @@ function TenantsPage() {
       </div>
 
       {/* Tenant List */}
-      {filtered.length === 0 ? (
+      {isSectionTransitioning ? (
+        <TenantsGridSkeleton count={6} />
+      ) : filtered.length === 0 && !loadingStates.addTenant ? (
         <div className="rounded-2xl bg-card border border-border p-12 text-center text-muted-foreground">
           <Users className="mx-auto mb-3 opacity-40" size={36} />
           <p className="text-sm font-semibold text-foreground">No tenants registered yet</p>
@@ -437,6 +468,7 @@ function TenantsPage() {
                 </div>
               </div>
               <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {loadingStates.addTenant && <TenantCardSkeleton />}
                 {floorTenants.map((t) => (
                   <TenantCard
                     key={t.id}
@@ -455,6 +487,7 @@ function TenantsPage() {
         </div>
       ) : (
         <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {loadingStates.addTenant && <TenantCardSkeleton />}
           {filtered.map((t) => (
             <TenantCard
               key={t.id}
@@ -836,7 +869,7 @@ function CheckInModal({
       collectRent?: boolean;
       rentMethod?: Payment["method"];
     }
-  ) => void;
+  ) => Promise<void> | void;
 }) {
   const { activeHostel, hostels, allRooms, isPortfolioView } = useHostel();
   const [mounted, setMounted] = useState(false);
@@ -920,7 +953,7 @@ function CheckInModal({
   const checkInStart = new Date(form.checkInDate || Date.now());
   const checkInEnd = addOneMonth(checkInStart);
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedHostelId) {
       toast.error("Please select a hostel branch");
@@ -951,7 +984,7 @@ function CheckInModal({
     }
 
     setSubmitting(true);
-    setTimeout(() => {
+    try {
       const startStr = checkInStart.toISOString().slice(0, 10);
       const endStr = checkInEnd.toISOString().slice(0, 10);
 
@@ -974,15 +1007,15 @@ function CheckInModal({
         remindersSent: 0,
       };
 
-      onSubmit(newTenant, {
+      await onSubmit(newTenant, {
         collectAdvance: form.collectAdvanceNow,
         advanceMethod: form.advanceMethod,
         collectRent: form.collectRentNow,
         rentMethod: form.rentMethod,
       });
-
+    } finally {
       setSubmitting(false);
-    }, 400);
+    }
   };
 
   if (!mounted) return null;
@@ -1328,7 +1361,9 @@ function CheckInModal({
               className="inline-flex items-center gap-2 rounded-xl bg-[#EEFF2E] text-[#0B0B0B] font-semibold px-5 py-2.5 text-sm hover:brightness-95 active:scale-[0.98] transition shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {submitting ? (
-                <>Processing Check-in…</>
+                <>
+                  <Loader2 size={16} className="animate-spin" /> Processing Check-in…
+                </>
               ) : (
                 <>
                   <LogIn size={16} /> Complete Check-in
@@ -1361,9 +1396,10 @@ function CheckOutModal({
     deductionNote: string,
     method: Payment["method"],
     noticeStatus: "proper_notice" | "short_notice" | "no_notice"
-  ) => void;
+  ) => Promise<void> | void;
 }) {
   const [mounted, setMounted] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   useEffect(() => {
     setMounted(true);
   }, []);
@@ -1400,17 +1436,22 @@ function CheckOutModal({
 
   if (!mounted) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    onConfirm(
-      tenant,
-      netRefund,
-      maintVal,
-      penaltyVal,
-      deductionsNote.trim(),
-      refundMethod,
-      noticeStatus
-    );
+    setSubmitting(true);
+    try {
+      await onConfirm(
+        tenant,
+        netRefund,
+        maintVal,
+        penaltyVal,
+        deductionsNote.trim(),
+        refundMethod,
+        noticeStatus
+      );
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return createPortal(
@@ -1615,16 +1656,26 @@ function CheckOutModal({
           <div className="border-t border-border bg-card px-6 py-4 flex items-center justify-end gap-2.5 shrink-0">
             <button
               type="button"
+              disabled={submitting}
               onClick={onClose}
-              className="px-4 py-2 rounded-xl border border-border text-xs font-semibold hover:bg-muted text-foreground transition-colors"
+              className="px-4 py-2 rounded-xl border border-border text-xs font-semibold hover:bg-muted text-foreground transition-colors disabled:opacity-50"
             >
               Cancel
             </button>
             <button
               type="submit"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#EEFF2E] text-[#0B0B0B] font-semibold px-4 py-2 text-xs hover:brightness-95 active:scale-[0.98] transition shadow-sm"
+              disabled={submitting}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#EEFF2E] text-[#0B0B0B] font-semibold px-4 py-2 text-xs hover:brightness-95 active:scale-[0.98] transition shadow-sm disabled:opacity-60 disabled:cursor-not-allowed"
             >
-              <LogOut size={14} /> Confirm Vacate & Return {formatINR(netRefund)}
+              {submitting ? (
+                <>
+                  <Loader2 size={14} className="animate-spin" /> Processing Vacate…
+                </>
+              ) : (
+                <>
+                  <LogOut size={14} /> Confirm Vacate & Return {formatINR(netRefund)}
+                </>
+              )}
             </button>
           </div>
         </form>
@@ -1642,9 +1693,10 @@ function CollectRentModal({
 }: {
   tenant: Tenant;
   onClose: () => void;
-  onConfirm: (t: Tenant, amount: number, method: Payment["method"], notes?: string) => void;
+  onConfirm: (t: Tenant, amount: number, method: Payment["method"], notes?: string) => Promise<void> | void;
 }) {
   const [mounted, setMounted] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   useEffect(() => {
     setMounted(true);
   }, []);
@@ -1658,9 +1710,14 @@ function CollectRentModal({
 
   if (!mounted) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    onConfirm(tenant, Number(amount) || tenant.rentAmount, method, notes);
+    setSubmitting(true);
+    try {
+      await onConfirm(tenant, Number(amount) || tenant.rentAmount, method, notes);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return createPortal(
@@ -1733,16 +1790,26 @@ function CollectRentModal({
           <div className="border-t border-border pt-4 flex items-center justify-end gap-2.5">
             <button
               type="button"
+              disabled={submitting}
               onClick={onClose}
-              className="px-4 py-2 rounded-xl border border-border text-xs font-semibold hover:bg-muted text-foreground transition-colors"
+              className="px-4 py-2 rounded-xl border border-border text-xs font-semibold hover:bg-muted text-foreground transition-colors disabled:opacity-50"
             >
               Cancel
             </button>
             <button
               type="submit"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#EEFF2E] text-[#0B0B0B] font-semibold px-4 py-2 text-xs hover:brightness-95 transition-all shadow-sm"
+              disabled={submitting}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#EEFF2E] text-[#0B0B0B] font-semibold px-4 py-2 text-xs hover:brightness-95 transition-all shadow-sm disabled:opacity-60 disabled:cursor-not-allowed"
             >
-              <Check size={14} /> Record Payment & Mark Paid
+              {submitting ? (
+                <>
+                  <Loader2 size={14} className="animate-spin" /> Recording…
+                </>
+              ) : (
+                <>
+                  <Check size={14} /> Record Payment & Mark Paid
+                </>
+              )}
             </button>
           </div>
         </form>

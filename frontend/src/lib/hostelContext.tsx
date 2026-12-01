@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useMemo, useCallback } from "react";
+import React, { createContext, useContext, useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { useAuth } from "./auth";
 import {
   Hostel,
@@ -6,14 +6,21 @@ import {
   Tenant,
   Payment,
   Expense,
-  initialHostels,
-  rooms as initialRooms,
-  tenants as initialTenants,
-  payments as initialPayments,
-  expenses as initialExpenses,
 } from "./mockData";
 
 import { API_URL } from "./apiConfig";
+
+export interface LoadingStates {
+  addHostel: boolean;
+  addRoom: boolean;
+  updateRoom: boolean;
+  deleteRoom: boolean;
+  addTenant: boolean;
+  updateTenant: boolean;
+  deleteTenant: boolean;
+  addPayment: boolean;
+  addExpense: boolean;
+}
 
 interface HostelContextType {
   hostels: Hostel[];
@@ -21,7 +28,13 @@ interface HostelContextType {
   activeHostel: Hostel | null;
   isPortfolioView: boolean;
   setActiveHostelId: (id: string | "all") => void;
-  addHostel: (hostel: Omit<Hostel, "id">) => void;
+  addHostel: (hostel: Omit<Hostel, "id">) => Promise<void>;
+
+  // Loading & Fetching States
+  isInitialLoading: boolean;
+  isFetching: boolean;
+  isSwitchingHostel: boolean;
+  loadingStates: LoadingStates;
 
   // Scoped Data Collections
   rooms: Room[];
@@ -34,17 +47,17 @@ interface HostelContextType {
   allExpenses: Expense[];
 
   // Mutations
-  addRoom: (room: Omit<Room, "id" | "hostelId"> & { hostelId?: string }) => void;
-  updateRoom: (room: Room) => void;
+  addRoom: (room: Omit<Room, "id" | "hostelId"> & { hostelId?: string }) => Promise<void>;
+  updateRoom: (room: Room) => Promise<void>;
   deleteRoom: (id: string) => { success: boolean; error?: string };
   canDeleteRoom: (roomId: string) => { allowed: boolean; reason?: string; activeCount: number };
 
-  addTenant: (tenant: Omit<Tenant, "id" | "hostelId"> & { hostelId?: string }) => void;
-  updateTenant: (tenant: Tenant) => void;
+  addTenant: (tenant: Omit<Tenant, "id" | "hostelId"> & { hostelId?: string }) => Promise<void>;
+  updateTenant: (tenant: Tenant) => Promise<void>;
   deleteTenant: (id: string) => void;
 
-  addPayment: (payment: Omit<Payment, "id" | "hostelId"> & { hostelId?: string }) => void;
-  addExpense: (expense: Omit<Expense, "id" | "hostelId"> & { hostelId?: string }) => void;
+  addPayment: (payment: Omit<Payment, "id" | "hostelId"> & { hostelId?: string }) => Promise<void>;
+  addExpense: (expense: Omit<Expense, "id" | "hostelId"> & { hostelId?: string }) => Promise<void>;
   refreshData: () => Promise<void>;
 }
 
@@ -100,6 +113,27 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
   const [paymentsList, setPaymentsList] = useState<Payment[]>([]);
   const [expensesList, setExpensesList] = useState<Expense[]>([]);
 
+  // 4. Loading & mutation states
+  const [isInitialLoading, setIsInitialLoading] = useState<boolean>(true);
+  const [isFetching, setIsFetching] = useState<boolean>(false);
+  const [isSwitchingHostel, setIsSwitchingHostel] = useState<boolean>(false);
+  const [loadingStates, setLoadingStates] = useState<LoadingStates>({
+    addHostel: false,
+    addRoom: false,
+    updateRoom: false,
+    deleteRoom: false,
+    addTenant: false,
+    updateTenant: false,
+    deleteTenant: false,
+    addPayment: false,
+    addExpense: false,
+  });
+  const switchTimerRef = useRef<number | null>(null);
+
+  const setMutationLoading = useCallback((key: keyof LoadingStates, value: boolean) => {
+    setLoadingStates((prev) => ({ ...prev, [key]: value }));
+  }, []);
+
   // Reset or load state whenever authenticated user switches (multitenant client isolation)
   useEffect(() => {
     if (!isAuthenticated || !user?.id) {
@@ -109,8 +143,12 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
       setTenantsList([]);
       setPaymentsList([]);
       setExpensesList([]);
+      setIsInitialLoading(false);
+      setIsFetching(false);
       return;
     }
+
+    setIsInitialLoading(true);
 
     // Load cached data specifically scoped to this user
     try {
@@ -147,59 +185,51 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
 
   // LIVE DATABASE FETCH FUNCTION (Strictly scoped with JWT Authorization)
   const refreshData = useCallback(async () => {
-    if (!API_URL || !isAuthenticated || !user?.token) return;
+    if (!API_URL || !isAuthenticated || !user?.token) {
+      setIsInitialLoading(false);
+      setIsFetching(false);
+      return;
+    }
 
+    setIsFetching(true);
     try {
       const headers = { Authorization: `Bearer ${user.token}` };
-
-      // 1. Fetch Hostels from Supabase (strictly scoped to this owner)
-      const hRes = await fetch(`${API_URL}/api/hostels`, { headers });
-      if (hRes.ok) {
-        const hData = await hRes.json();
-        if (Array.isArray(hData)) {
-          setHostels(hData);
-        }
-      }
-
       const hostelParam = isUUID(activeHostelId) ? `?hostelId=${activeHostelId}` : "";
 
-      // 2. Fetch Rooms from Supabase
-      const rRes = await fetch(`${API_URL}/api/rooms${hostelParam}`, { headers });
+      const [hRes, rRes, tRes, pRes, eRes] = await Promise.all([
+        fetch(`${API_URL}/api/hostels`, { headers }),
+        fetch(`${API_URL}/api/rooms${hostelParam}`, { headers }),
+        fetch(`${API_URL}/api/tenants${hostelParam}`, { headers }),
+        fetch(`${API_URL}/api/payments${hostelParam}`, { headers }),
+        fetch(`${API_URL}/api/expenses${hostelParam}`, { headers }),
+      ]);
+
+      if (hRes.ok) {
+        const hData = await hRes.json();
+        if (Array.isArray(hData)) setHostels(hData);
+      }
       if (rRes.ok) {
         const rData = await rRes.json();
-        if (Array.isArray(rData)) {
-          setRoomsList(rData);
-        }
+        if (Array.isArray(rData)) setRoomsList(rData);
       }
-
-      // 3. Fetch Tenants from Supabase
-      const tRes = await fetch(`${API_URL}/api/tenants${hostelParam}`, { headers });
       if (tRes.ok) {
         const tData = await tRes.json();
-        if (Array.isArray(tData)) {
-          setTenantsList(tData);
-        }
+        if (Array.isArray(tData)) setTenantsList(tData);
       }
-
-      // 4. Fetch Payments from Supabase
-      const pRes = await fetch(`${API_URL}/api/payments${hostelParam}`, { headers });
       if (pRes.ok) {
         const pData = await pRes.json();
-        if (Array.isArray(pData)) {
-          setPaymentsList(pData);
-        }
+        if (Array.isArray(pData)) setPaymentsList(pData);
       }
-
-      // 5. Fetch Expenses from Supabase
-      const eRes = await fetch(`${API_URL}/api/expenses${hostelParam}`, { headers });
       if (eRes.ok) {
         const eData = await eRes.json();
-        if (Array.isArray(eData)) {
-          setExpensesList(eData);
-        }
+        if (Array.isArray(eData)) setExpensesList(eData);
       }
     } catch (err) {
       console.warn("[HostelContext] Live API sync offline/unreachable:", err);
+    } finally {
+      setIsFetching(false);
+      setIsInitialLoading(false);
+      setIsSwitchingHostel(false);
     }
   }, [activeHostelId, isAuthenticated, user?.token]);
 
@@ -207,6 +237,8 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (isAuthenticated && user?.token) {
       refreshData();
+    } else {
+      setIsInitialLoading(false);
     }
   }, [refreshData, isAuthenticated, user?.token]);
 
@@ -218,7 +250,17 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
   }, [hostels, activeHostelId]);
 
   const setActiveHostelId = useCallback((id: string | "all") => {
+    setIsSwitchingHostel(true);
     setActiveHostelIdState(id);
+    if (typeof window !== "undefined") {
+      if (switchTimerRef.current !== null) {
+        window.clearTimeout(switchTimerRef.current);
+      }
+      switchTimerRef.current = window.setTimeout(() => {
+        setIsSwitchingHostel(false);
+        switchTimerRef.current = null;
+      }, 280);
+    }
   }, []);
 
   const isPortfolioView = activeHostelId === "all";
@@ -282,6 +324,7 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
 
   const addHostel = useCallback(
     async (newHostelData: Omit<Hostel, "id">) => {
+      setMutationLoading("addHostel", true);
       const newHostel: Hostel = {
         ...newHostelData,
         id: generateUUID(),
@@ -289,8 +332,8 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
       setHostels((prev) => [...prev, newHostel]);
       setActiveHostelIdState(newHostel.id);
 
-      if (API_URL) {
-        try {
+      try {
+        if (API_URL) {
           const res = await fetch(`${API_URL}/api/hostels`, {
             method: "POST",
             headers: getAuthHeaders(),
@@ -301,14 +344,17 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
             setHostels((prev) => [...prev.filter((h) => h.id !== newHostel.id), saved]);
             setActiveHostelIdState(saved.id);
           }
-        } catch {}
+        }
+      } catch {} finally {
+        setMutationLoading("addHostel", false);
       }
     },
-    [getAuthHeaders]
+    [getAuthHeaders, setMutationLoading]
   );
 
   const addRoom = useCallback(
     async (roomData: Omit<Room, "id" | "hostelId"> & { hostelId?: string }) => {
+      setMutationLoading("addRoom", true);
       const targetHostelId = roomData.hostelId || currentHostelId || hostels[0]?.id || "";
       const tempId = "r_" + Date.now();
       const newRoom: Room = {
@@ -318,8 +364,8 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
       };
       setRoomsList((prev) => [...prev, newRoom]);
 
-      if (API_URL) {
-        try {
+      try {
+        if (API_URL) {
           const res = await fetch(`${API_URL}/api/rooms`, {
             method: "POST",
             headers: getAuthHeaders(),
@@ -329,25 +375,30 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
             const saved = await res.json();
             setRoomsList((prev) => [...prev.filter((r) => r.id !== tempId), saved]);
           }
-        } catch {}
+        }
+      } catch {} finally {
+        setMutationLoading("addRoom", false);
       }
     },
-    [currentHostelId, hostels, getAuthHeaders]
+    [currentHostelId, hostels, getAuthHeaders, setMutationLoading]
   );
 
   const updateRoom = useCallback(async (room: Room) => {
+    setMutationLoading("updateRoom", true);
     setRoomsList((prev) => prev.map((r) => (r.id === room.id ? room : r)));
 
-    if (API_URL && !room.id.startsWith("r_")) {
-      try {
+    try {
+      if (API_URL && !room.id.startsWith("r_")) {
         await fetch(`${API_URL}/api/rooms/${room.id}`, {
           method: "PUT",
           headers: getAuthHeaders(),
           body: JSON.stringify(room),
         });
-      } catch {}
+      }
+    } catch {} finally {
+      setMutationLoading("updateRoom", false);
     }
-  }, [getAuthHeaders]);
+  }, [getAuthHeaders, setMutationLoading]);
 
   const canDeleteRoom = useCallback(
     (roomId: string): { allowed: boolean; reason?: string; activeCount: number } => {
@@ -393,6 +444,7 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
 
   const addTenant = useCallback(
     async (tenantData: Omit<Tenant, "id" | "hostelId"> & { hostelId?: string }) => {
+      setMutationLoading("addTenant", true);
       const targetHostelId = tenantData.hostelId || currentHostelId || hostels[0]?.id || "";
       const tempId = "t_" + Date.now();
       const newTenant: Tenant = {
@@ -442,8 +494,8 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
       }
 
       // Live Backend / Supabase API Call
-      if (API_URL) {
-        try {
+      try {
+        if (API_URL) {
           const res = await fetch(`${API_URL}/api/tenants`, {
             method: "POST",
             headers: getAuthHeaders(),
@@ -453,13 +505,16 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
             const saved = await res.json();
             setTenantsList((prev) => [...prev.filter((t) => t.id !== tempId), saved]);
           }
-        } catch {}
+        }
+      } catch {} finally {
+        setMutationLoading("addTenant", false);
       }
     },
-    [currentHostelId, hostels, getAuthHeaders]
+    [currentHostelId, hostels, getAuthHeaders, setMutationLoading]
   );
 
   const updateTenant = useCallback(async (updatedTenant: Tenant) => {
+    setMutationLoading("updateTenant", true);
     setTenantsList((prev) => {
       const oldTenant = prev.find((t) => t.id === updatedTenant.id);
 
@@ -490,16 +545,18 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
       return prev.map((t) => (t.id === updatedTenant.id ? updatedTenant : t));
     });
 
-    if (API_URL && !updatedTenant.id.startsWith("t_")) {
-      try {
+    try {
+      if (API_URL && !updatedTenant.id.startsWith("t_")) {
         await fetch(`${API_URL}/api/tenants/${updatedTenant.id}`, {
           method: "PUT",
           headers: getAuthHeaders(),
           body: JSON.stringify(updatedTenant),
         });
-      } catch {}
+      }
+    } catch {} finally {
+      setMutationLoading("updateTenant", false);
     }
-  }, [getAuthHeaders]);
+  }, [getAuthHeaders, setMutationLoading]);
 
   const deleteTenant = useCallback((id: string) => {
     setTenantsList((prev) => {
@@ -539,6 +596,7 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
 
   const addPayment = useCallback(
     async (paymentData: Omit<Payment, "id" | "hostelId"> & { hostelId?: string }) => {
+      setMutationLoading("addPayment", true);
       const targetHostelId = paymentData.hostelId || currentHostelId || hostels[0]?.id || "";
       const tempId = "p_" + Date.now();
       const newPayment: Payment = {
@@ -548,8 +606,8 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
       };
       setPaymentsList((prev) => [newPayment, ...prev]);
 
-      if (API_URL) {
-        try {
+      try {
+        if (API_URL) {
           const res = await fetch(`${API_URL}/api/payments`, {
             method: "POST",
             headers: getAuthHeaders(),
@@ -559,14 +617,17 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
             const saved = await res.json();
             setPaymentsList((prev) => [...prev.filter((p) => p.id !== tempId), saved]);
           }
-        } catch {}
+        }
+      } catch {} finally {
+        setMutationLoading("addPayment", false);
       }
     },
-    [currentHostelId, hostels, getAuthHeaders]
+    [currentHostelId, hostels, getAuthHeaders, setMutationLoading]
   );
 
   const addExpense = useCallback(
     async (expenseData: Omit<Expense, "id" | "hostelId"> & { hostelId?: string }) => {
+      setMutationLoading("addExpense", true);
       const targetHostelId = expenseData.hostelId || currentHostelId || hostels[0]?.id || "";
       const tempId = "e_" + Date.now();
       const newExpense: Expense = {
@@ -576,8 +637,8 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
       };
       setExpensesList((prev) => [newExpense, ...prev]);
 
-      if (API_URL) {
-        try {
+      try {
+        if (API_URL) {
           const res = await fetch(`${API_URL}/api/expenses`, {
             method: "POST",
             headers: getAuthHeaders(),
@@ -587,10 +648,12 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
             const saved = await res.json();
             setExpensesList((prev) => [...prev.filter((e) => e.id !== tempId), saved]);
           }
-        } catch {}
+        }
+      } catch {} finally {
+        setMutationLoading("addExpense", false);
       }
     },
-    [currentHostelId, hostels, getAuthHeaders]
+    [currentHostelId, hostels, getAuthHeaders, setMutationLoading]
   );
 
   return (
@@ -602,6 +665,10 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
         isPortfolioView,
         setActiveHostelId,
         addHostel,
+        isInitialLoading,
+        isFetching,
+        isSwitchingHostel,
+        loadingStates,
         rooms,
         allRooms: roomsList,
         tenants,

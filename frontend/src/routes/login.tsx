@@ -1,9 +1,10 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
-import { Eye, EyeOff } from "lucide-react";
+import { Eye, EyeOff, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { BrandLogo } from "@/components/brand/BrandLogo";
+import { AuthFormSkeleton } from "@/components/ui-kit/PageSkeletons";
 
 export const Route = createFileRoute("/login")({
   head: () => ({
@@ -12,6 +13,7 @@ export const Route = createFileRoute("/login")({
       { name: "description", content: "Log in to HostelDesk PG Management System." },
     ],
   }),
+  pendingComponent: AuthFormSkeleton,
   component: LoginPage,
 });
 
@@ -95,9 +97,15 @@ function LoginPage() {
           <button
             type="submit"
             disabled={loading}
-            className="w-full rounded-xl bg-[#EEFF2E] text-[#0B0B0B] py-2.5 text-sm font-semibold hover:brightness-95 active:scale-[0.98] transition shadow-sm disabled:opacity-60"
+            className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#EEFF2E] text-[#0B0B0B] py-2.5 text-sm font-semibold hover:brightness-95 active:scale-[0.98] transition shadow-sm disabled:opacity-60"
           >
-            {loading ? "Signing in…" : "Sign in"}
+            {loading ? (
+              <>
+                <Loader2 size={16} className="animate-spin" /> Signing in…
+              </>
+            ) : (
+              "Sign in"
+            )}
           </button>
         </form>
 

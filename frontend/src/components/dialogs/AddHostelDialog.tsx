@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
-import { Building2, X, Plus } from "lucide-react";
+import { Building2, X, Plus, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { useHostel } from "@/lib/hostelContext";
 
@@ -21,6 +21,7 @@ export function AddHostelDialog({ open, onClose }: AddHostelDialogProps) {
   const [address, setAddress] = useState("");
   const [contactPhone, setContactPhone] = useState("");
   const [mounted, setMounted] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     setMounted(true);
@@ -28,29 +29,34 @@ export function AddHostelDialog({ open, onClose }: AddHostelDialogProps) {
 
   if (!open || !mounted) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !code.trim() || !city.trim()) {
       toast.error("Please fill in Hostel Name, Code, and City");
       return;
     }
 
-    addHostel({
-      name: name.trim(),
-      code: code.trim().toUpperCase(),
-      type,
-      city: city.trim(),
-      address: address.trim() || `${city.trim()} Main Road`,
-      contactPhone: contactPhone.trim() || "+91 98000 00000",
-    });
+    setSubmitting(true);
+    try {
+      await addHostel({
+        name: name.trim(),
+        code: code.trim().toUpperCase(),
+        type,
+        city: city.trim(),
+        address: address.trim() || `${city.trim()} Main Road`,
+        contactPhone: contactPhone.trim() || "+91 98000 00000",
+      });
 
-    toast.success(`Branch "${name}" created and set as active`);
-    setName("");
-    setCode("");
-    setCity("");
-    setAddress("");
-    setContactPhone("");
-    onClose();
+      toast.success(`Branch "${name}" created and set as active`);
+      setName("");
+      setCode("");
+      setCity("");
+      setAddress("");
+      setContactPhone("");
+      onClose();
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return createPortal(
@@ -179,16 +185,26 @@ export function AddHostelDialog({ open, onClose }: AddHostelDialogProps) {
           <div className="px-6 py-4 border-t border-border shrink-0 bg-card flex items-center justify-end gap-2.5">
             <button
               type="button"
+              disabled={submitting}
               onClick={onClose}
-              className="px-4 py-2.5 rounded-xl text-sm font-medium border border-border bg-card hover:bg-muted text-foreground transition-colors"
+              className="px-4 py-2.5 rounded-xl text-sm font-medium border border-border bg-card hover:bg-muted text-foreground transition-colors disabled:opacity-50"
             >
               Cancel
             </button>
             <button
               type="submit"
-              className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-sm font-semibold bg-[#EEFF2E] text-[#0B0B0B] hover:brightness-95 active:scale-[0.98] shadow-sm transition-all"
+              disabled={submitting}
+              className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-sm font-semibold bg-[#EEFF2E] text-[#0B0B0B] hover:brightness-95 active:scale-[0.98] shadow-sm transition-all disabled:opacity-60 disabled:cursor-not-allowed"
             >
-              <Plus size={16} /> Create Branch
+              {submitting ? (
+                <>
+                  <Loader2 size={16} className="animate-spin" /> Creating Branch…
+                </>
+              ) : (
+                <>
+                  <Plus size={16} /> Create Branch
+                </>
+              )}
             </button>
           </div>
         </form>

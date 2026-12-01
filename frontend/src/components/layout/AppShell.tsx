@@ -1,11 +1,14 @@
 import { Link, Outlet, useRouterState, useNavigate } from "@tanstack/react-router";
-import { LayoutDashboard, BedDouble, Users, Wallet, Receipt, Bell, Moon, Sun, Menu, X, Building2, LogOut } from "lucide-react";
-import { useEffect, useState } from "react";
+import { LayoutDashboard, BedDouble, Users, Wallet, Receipt, Bell, Moon, Sun, Menu, X, LogOut } from "lucide-react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { Toaster } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { useHostel } from "@/lib/hostelContext";
 import { HostelSwitcher } from "./HostelSwitcher";
 import { BrandLogo } from "@/components/brand/BrandLogo";
+import { SplashScreen } from "@/components/brand/SplashScreen";
+import { AppShellSkeleton, AuthFormSkeleton, RoutePendingSkeleton } from "@/components/ui-kit/PageSkeletons";
+import { useSectionTransition } from "@/hooks/use-section-transition";
 
 
 const nav = [
@@ -39,9 +42,14 @@ export function AppShell() {
   const { dark, toggle } = useDarkMode();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
+  const [showSplash, setShowSplash] = useState(true);
   const path = useRouterState({ select: (s) => s.location.pathname });
+  const isRouterPending = useRouterState({ select: (s) => s.status === "pending" });
   const { isAuthenticated, user, logout } = useAuth();
+  const { isFetching, isSwitchingHostel } = useHostel();
   const navigate = useNavigate();
+  const { isTransitioning: isPageTransitioning, triggerTransition: triggerPageTransition } = useSectionTransition(200);
+  const prevPathRef = useRef<string>(path);
 
   const isAuthPage = path === "/login" || path === "/signup";
 
@@ -50,32 +58,57 @@ export function AppShell() {
   }, []);
 
   useEffect(() => {
+    if (prevPathRef.current !== path) {
+      prevPathRef.current = path;
+      if (!isAuthPage) {
+        triggerPageTransition(190);
+      }
+    }
+  }, [path, isAuthPage, triggerPageTransition]);
+
+  useEffect(() => {
     if (mounted && !isAuthenticated && !isAuthPage) {
       navigate({ to: "/login" });
     }
   }, [mounted, isAuthenticated, isAuthPage, navigate]);
 
   if (!mounted) {
-    return <div className="min-h-screen bg-background" />;
+    return isAuthPage ? (
+      <div className="min-h-screen flex items-center justify-center bg-background text-foreground p-4">
+        <AuthFormSkeleton />
+      </div>
+    ) : (
+      <AppShellSkeleton />
+    );
   }
 
   if (isAuthPage) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-background text-foreground p-4">
-        <Outlet />
+        {showSplash && <SplashScreen onFinish={() => setShowSplash(false)} />}
+        <Suspense fallback={<AuthFormSkeleton />}>
+          <Outlet />
+        </Suspense>
         <Toaster position="top-right" richColors closeButton />
       </div>
     );
   }
 
   if (!isAuthenticated) {
-    return <div className="min-h-screen bg-background" />;
+    return (
+      <>
+        {showSplash && <SplashScreen onFinish={() => setShowSplash(false)} />}
+        <AppShellSkeleton />
+      </>
+    );
   }
 
   const initials = user?.name?.split(" ").map((n) => n[0]).join("").slice(0, 2).toUpperCase() ?? "PG";
+  const showTopSyncBar = isFetching || isSwitchingHostel || isPageTransitioning || isRouterPending;
 
   return (
     <div className="min-h-screen flex bg-background text-foreground">
+      {showSplash && <SplashScreen onFinish={() => setShowSplash(false)} />}
       {/* Desktop sidebar - Midnight Black theme with Highlighter Yellow active state */}
       <aside className="hidden lg:flex w-64 shrink-0 flex-col border-r border-[#1F1F1F] bg-[#0B0B0B] text-white sticky top-0 h-screen z-30">
         <Brand />
@@ -165,6 +198,12 @@ export function AppShell() {
       )}
 
       <div className="flex-1 flex flex-col min-w-0">
+        {/* Global Top Sync / Transition Bar */}
+        {showTopSyncBar && (
+          <div className="fixed top-0 inset-x-0 z-50 h-0.5 bg-transparent overflow-hidden pointer-events-none">
+            <div className="h-full w-1/2 bg-[#EEFF2E] shadow-[0_0_8px_#EEFF2E] animate-[shimmer_1s_infinite]" />
+          </div>
+        )}
         {/* Top bar */}
         <header className="sticky top-0 z-30 bg-background/90 backdrop-blur border-b border-border">
           <div className="flex items-center justify-between px-4 lg:px-8 h-16">
@@ -215,7 +254,13 @@ export function AppShell() {
         </header>
 
         <main className="flex-1 px-4 lg:px-8 py-6 pb-24 lg:pb-8 max-w-7xl w-full mx-auto">
-          <Outlet />
+          {isPageTransitioning || isRouterPending ? (
+            <RoutePendingSkeleton />
+          ) : (
+            <Suspense fallback={<RoutePendingSkeleton />}>
+              <Outlet />
+            </Suspense>
+          )}
         </main>
 
         {/* Mobile bottom tab - sleek dark bar */}

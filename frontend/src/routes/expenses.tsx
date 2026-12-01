@@ -1,15 +1,24 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useMemo, useState, useEffect } from "react";
+import { lazy, Suspense, useMemo, useState, useEffect } from "react";
 import { createPortal } from "react-dom";
-import { Plus, Filter, Zap, Wrench, Users, ShoppingCart, MoreHorizontal, X, Check } from "lucide-react";
-import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis, Legend } from "recharts";
+import { Plus, Filter, Zap, Wrench, Users, ShoppingCart, MoreHorizontal, X, Check, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { SectionHeader } from "@/components/ui-kit/SectionHeader";
+import {
+  ChartCardSkeleton,
+  ExpenseRowSkeleton,
+  ExpensesListSkeleton,
+  ExpensesSkeleton,
+} from "@/components/ui-kit/PageSkeletons";
+import { useSectionTransition } from "@/hooks/use-section-transition";
 import { type Expense, formatINR } from "@/lib/mockData";
 import { useHostel } from "@/lib/hostelContext";
 
+const ExpensesCharts = lazy(() => import("@/components/charts/ExpensesCharts"));
+
 export const Route = createFileRoute("/expenses")({
   head: () => ({ meta: [{ title: "Expenses — HostelDesk" }, { name: "description", content: "Track and analyse PG expenses by category." }] }),
+  pendingComponent: ExpensesSkeleton,
   component: ExpensesPage,
 });
 
@@ -23,9 +32,18 @@ const catColor: Record<Expense["category"], string> = {
 };
 
 function ExpensesPage() {
-  const { expenses: items, addExpense, activeHostel, isPortfolioView } = useHostel();
+  const {
+    expenses: items,
+    addExpense,
+    activeHostel,
+    isPortfolioView,
+    isInitialLoading,
+    isSwitchingHostel,
+    loadingStates,
+  } = useHostel();
   const [filter, setFilter] = useState<Expense["category"] | "all">("all");
   const [open, setOpen] = useState(false);
+  const { isTransitioning: isFilterTransitioning, triggerTransition: triggerFilterTransition } = useSectionTransition(180);
 
   const filtered = useMemo(() => (filter === "all" ? items : items.filter((e) => e.category === filter)), [items, filter]);
   const total = items.reduce((s, e) => s + e.amount, 0);
@@ -43,11 +61,15 @@ function ExpensesPage() {
     return Object.entries(map).map(([month, amount]) => ({ month, amount })).reverse();
   }, [items]);
 
-  const add = (e: Expense) => {
-    addExpense(e);
+  const add = async (e: Expense) => {
+    await addExpense(e);
     toast.success("Expense added", { description: `${e.category} • ${formatINR(e.amount)}` });
     setOpen(false);
   };
+
+  if (isInitialLoading || isSwitchingHostel) {
+    return <ExpensesSkeleton />;
+  }
 
   return (
     <div className="space-y-5">
@@ -64,43 +86,18 @@ function ExpensesPage() {
         }
       />
 
-      <div className="grid lg:grid-cols-3 gap-4">
-        <div className="lg:col-span-2 rounded-2xl bg-card border border-border p-5">
-          <h3 className="font-semibold text-foreground mb-4">Monthly trend</h3>
-          <div className="h-64 -ml-2">
-            <ResponsiveContainer>
-              <BarChart data={byMonth}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" vertical={false} />
-                <XAxis dataKey="month" tick={{ fontSize: 12, fill: "#6B7280" }} axisLine={false} tickLine={false} />
-                <YAxis tick={{ fontSize: 12, fill: "#6B7280" }} axisLine={false} tickLine={false} />
-                <Tooltip
-                  contentStyle={{ borderRadius: 12, border: "1px solid #E5E7EB", background: "#FFFFFF", color: "#0B0B0B" }}
-                  formatter={(v: number) => [formatINR(v), "Expenses"]}
-                />
-                <Bar dataKey="amount" fill="#0B0B0B" radius={[6, 6, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
+      <Suspense
+        fallback={
+          <div className="grid lg:grid-cols-3 gap-4">
+            <div className="lg:col-span-2">
+              <ChartCardSkeleton />
+            </div>
+            <ChartCardSkeleton />
           </div>
-        </div>
-
-        <div className="rounded-2xl bg-card border border-border p-5">
-          <h3 className="font-semibold text-foreground mb-4">By category</h3>
-          <div className="h-64">
-            <ResponsiveContainer>
-              <PieChart>
-                <Pie data={byCat} dataKey="value" nameKey="name" innerRadius={50} outerRadius={80} paddingAngle={3}>
-                  {byCat.map((c) => <Cell key={c.name} fill={catColor[c.name as Expense["category"]]} />)}
-                </Pie>
-                <Tooltip
-                  formatter={(v: number) => [formatINR(v), "Total"]}
-                  contentStyle={{ borderRadius: 12, border: "1px solid #E5E7EB", background: "#FFFFFF", color: "#0B0B0B" }}
-                />
-                <Legend wrapperStyle={{ fontSize: 11 }} iconType="circle" />
-              </PieChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-      </div>
+        }
+      >
+        <ExpensesCharts byMonth={byMonth} byCat={byCat} />
+      </Suspense>
 
       <div className="rounded-2xl bg-card border border-border overflow-hidden">
         <div className="p-4 flex flex-wrap gap-2 items-center justify-between border-b border-border bg-card">
@@ -111,7 +108,12 @@ function ExpensesPage() {
             {(["all", "Utilities", "Maintenance", "Salaries", "Groceries", "Other"] as const).map((c) => (
               <button
                 key={c}
-                onClick={() => setFilter(c)}
+                onClick={() => {
+                  if (c !== filter) {
+                    triggerFilterTransition();
+                    setFilter(c);
+                  }
+                }}
                 className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all ${
                   filter === c
                     ? "bg-[#0B0B0B] text-white dark:bg-[#EEFF2E] dark:text-[#0B0B0B] shadow-sm"
@@ -123,24 +125,31 @@ function ExpensesPage() {
             ))}
           </div>
         </div>
-        <div className="divide-y divide-border">
-          {filtered.map((e) => {
-            const Icon = catIcon[e.category];
-            return (
-              <div key={e.id} className="flex items-center gap-3 p-4 hover:bg-muted/40 transition-colors">
-                <div className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0" style={{ background: `${catColor[e.category]}15`, color: catColor[e.category] }}>
-                  <Icon size={18} />
+        {isFilterTransitioning ? (
+          <ExpensesListSkeleton count={4} />
+        ) : (
+          <div className="divide-y divide-border">
+            {loadingStates.addExpense && <ExpenseRowSkeleton />}
+            {filtered.map((e) => {
+              const Icon = catIcon[e.category];
+              return (
+                <div key={e.id} className="flex items-center gap-3 p-4 hover:bg-muted/40 transition-colors">
+                  <div className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0" style={{ background: `${catColor[e.category]}15`, color: catColor[e.category] }}>
+                    <Icon size={18} />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="font-semibold text-sm text-foreground truncate">{e.note}</p>
+                    <p className="text-xs text-muted-foreground">{e.category} • {new Date(e.date).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</p>
+                  </div>
+                  <p className="font-semibold text-sm text-foreground whitespace-nowrap">{formatINR(e.amount)}</p>
                 </div>
-                <div className="flex-1 min-w-0">
-                  <p className="font-semibold text-sm text-foreground truncate">{e.note}</p>
-                  <p className="text-xs text-muted-foreground">{e.category} • {new Date(e.date).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</p>
-                </div>
-                <p className="font-semibold text-sm text-foreground whitespace-nowrap">{formatINR(e.amount)}</p>
-              </div>
-            );
-          })}
-          {filtered.length === 0 && <p className="p-8 text-center text-sm text-muted-foreground">No expenses match this filter</p>}
-        </div>
+              );
+            })}
+            {filtered.length === 0 && !loadingStates.addExpense && (
+              <p className="p-8 text-center text-sm text-muted-foreground">No expenses match this filter</p>
+            )}
+          </div>
+        )}
       </div>
 
       {open && <ExpenseModal onClose={() => setOpen(false)} onSave={add} />}
@@ -148,9 +157,10 @@ function ExpensesPage() {
   );
 }
 
-function ExpenseModal({ onClose, onSave }: { onClose: () => void; onSave: (e: Expense) => void }) {
+function ExpenseModal({ onClose, onSave }: { onClose: () => void; onSave: (e: Expense) => Promise<void> | void }) {
   const { activeHostel } = useHostel();
   const [mounted, setMounted] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   useEffect(() => { setMounted(true); }, []);
   const [form, setForm] = useState<Expense>({
     id: crypto.randomUUID(),
@@ -189,7 +199,20 @@ function ExpenseModal({ onClose, onSave }: { onClose: () => void; onSave: (e: Ex
         </div>
 
         {/* Form Body - Scrollable */}
-        <form onSubmit={(e) => { e.preventDefault(); if (form.amount > 0) onSave(form); }} className="flex flex-col flex-1 min-h-0 overflow-hidden">
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (form.amount > 0) {
+              setSubmitting(true);
+              try {
+                await onSave(form);
+              } finally {
+                setSubmitting(false);
+              }
+            }
+          }}
+          className="flex flex-col flex-1 min-h-0 overflow-hidden"
+        >
           <div className="p-6 overflow-y-auto space-y-4 flex-1">
             <div>
               <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1.5 block">Category</label>
@@ -254,16 +277,26 @@ function ExpenseModal({ onClose, onSave }: { onClose: () => void; onSave: (e: Ex
           <div className="px-6 py-4 border-t border-border shrink-0 bg-card flex items-center justify-end gap-2.5">
             <button
               type="button"
+              disabled={submitting}
               onClick={onClose}
-              className="px-4 py-2.5 rounded-xl border border-border bg-card text-foreground text-sm font-medium hover:bg-muted transition-colors"
+              className="px-4 py-2.5 rounded-xl border border-border bg-card text-foreground text-sm font-medium hover:bg-muted transition-colors disabled:opacity-50"
             >
               Cancel
             </button>
             <button
               type="submit"
-              className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#EEFF2E] text-[#0B0B0B] text-sm font-semibold hover:brightness-95 active:scale-[0.98] shadow-sm transition-all"
+              disabled={submitting}
+              className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#EEFF2E] text-[#0B0B0B] text-sm font-semibold hover:brightness-95 active:scale-[0.98] shadow-sm transition-all disabled:opacity-60 disabled:cursor-not-allowed"
             >
-              <Check size={16} /> Save Expense
+              {submitting ? (
+                <>
+                  <Loader2 size={16} className="animate-spin" /> Saving…
+                </>
+              ) : (
+                <>
+                  <Check size={16} /> Save Expense
+                </>
+              )}
             </button>
           </div>
         </form>
