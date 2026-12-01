@@ -82,7 +82,7 @@ app.use((req: Request, res: Response) => {
 app.use(errorHandler);
 
 // Start Server
-app.listen(PORT, () => {
+const server = app.listen(PORT, () => {
   console.log(`\n======================================================`);
   console.log(`🚀 HostelPMS Backend running on http://localhost:${PORT}`);
   console.log(`📡 Connected Database: Supabase PostgreSQL (Public Schema)`);
@@ -95,6 +95,16 @@ app.listen(PORT, () => {
   console.log(`   - GET/POST /api/payments     (Supabase 'payments' table)`);
   console.log(`   - GET/POST /api/expenses     (Supabase 'expenses' table)`);
   console.log(`======================================================\n`);
+});
+
+server.on('error', (err: NodeJS.ErrnoException) => {
+  if (err.code === 'EADDRINUSE') {
+    console.error(
+      `\n❌ Port ${PORT} is already in use. Stop any conflicting process or Docker container (e.g. "docker stop hosteldesk-backend") or set a different PORT in backend/.env.\n`
+    );
+    process.exit(1);
+  }
+  throw err;
 });
 
 export default app;

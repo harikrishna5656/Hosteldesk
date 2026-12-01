@@ -1,20 +1,42 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useMemo, useState, useEffect } from "react";
+import { lazy, Suspense, useMemo, useState, useEffect } from "react";
 import { createPortal } from "react-dom";
-import { Plus, Pencil, Trash2, BedDouble, X, Check, Calendar as CalendarIcon, Building2, AlertCircle } from "lucide-react";
+import { Plus, Pencil, Trash2, BedDouble, X, Check, Calendar as CalendarIcon, Building2, AlertCircle, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { SectionHeader } from "@/components/ui-kit/SectionHeader";
+import {
+  CalendarSkeleton,
+  RoomCardSkeleton,
+  RoomsGridSkeleton,
+  RoomsSkeleton,
+} from "@/components/ui-kit/PageSkeletons";
+import { useSectionTransition } from "@/hooks/use-section-transition";
 import { type Room, formatINR } from "@/lib/mockData";
 import { useHostel } from "@/lib/hostelContext";
 import { AddHostelDialog } from "@/components/dialogs/AddHostelDialog";
 
+const RoomsCalendarView = lazy(() => import("@/components/rooms/RoomsCalendarView"));
+
 export const Route = createFileRoute("/rooms")({
   head: () => ({ meta: [{ title: "Rooms — HostelDesk" }, { name: "description", content: "Manage rooms, beds and availability." }] }),
+  pendingComponent: RoomsSkeleton,
   component: RoomsPage,
 });
 
 function RoomsPage() {
-  const { rooms, addRoom, updateRoom, deleteRoom, canDeleteRoom, hostels, activeHostel, isPortfolioView } = useHostel();
+  const {
+    rooms,
+    addRoom,
+    updateRoom,
+    deleteRoom,
+    canDeleteRoom,
+    hostels,
+    activeHostel,
+    isPortfolioView,
+    isInitialLoading,
+    isSwitchingHostel,
+    loadingStates,
+  } = useHostel();
   const [filter, setFilter] = useState<"all" | "available" | "occupied" | "maintenance">("all");
   const [selectedFloor, setSelectedFloor] = useState<"all" | number>("all");
   const [groupByFloor, setGroupByFloor] = useState<boolean>(true);
@@ -22,6 +44,7 @@ function RoomsPage() {
   const [editing, setEditing] = useState<Room | null>(null);
   const [open, setOpen] = useState(false);
   const [showAddHostel, setShowAddHostel] = useState(false);
+  const { isTransitioning: isSectionTransitioning, triggerTransition: triggerSectionTransition } = useSectionTransition(180);
 
   const uniqueFloors = useMemo(
     () => Array.from(new Set(rooms.map((r) => r.floor))).sort((a, b) => a - b),
@@ -50,12 +73,12 @@ function RoomsPage() {
       }));
   }, [filtered]);
 
-  const save = (r: Room) => {
+  const save = async (r: Room) => {
     if (editing) {
-      updateRoom(r);
+      await updateRoom(r);
       toast.success("Room updated");
     } else {
-      addRoom(r);
+      await addRoom(r);
       toast.success(`Room ${r.number} (${r.type} • ${r.capacity} beds) added`);
     }
     setOpen(false);
@@ -70,6 +93,10 @@ function RoomsPage() {
       toast.success("Room deleted successfully");
     }
   };
+
+  if (isInitialLoading || isSwitchingHostel) {
+    return <RoomsSkeleton />;
+  }
 
   // If no hostels exist yet, guide user to create their first hostel
   if (hostels.length === 0) {
@@ -122,7 +149,12 @@ function RoomsPage() {
             {(["all", "available", "occupied", "maintenance"] as const).map((f) => (
               <button
                 key={f}
-                onClick={() => setFilter(f)}
+                onClick={() => {
+                  if (f !== filter) {
+                    triggerSectionTransition();
+                    setFilter(f);
+                  }
+                }}
                 className={`px-3 py-1 rounded-full text-xs font-semibold capitalize transition-all ${filter === f
                   ? "bg-[#0B0B0B] text-white dark:bg-[#EEFF2E] dark:text-[#0B0B0B] shadow-sm"
                   : "bg-card border border-border text-muted-foreground hover:text-foreground hover:border-foreground/30"
@@ -136,7 +168,10 @@ function RoomsPage() {
           <div className="flex items-center gap-2">
             {view === "grid" && (
               <button
-                onClick={() => setGroupByFloor((p) => !p)}
+                onClick={() => {
+                  triggerSectionTransition();
+                  setGroupByFloor((p) => !p);
+                }}
                 className={`px-3 py-1.5 rounded-xl border text-xs font-semibold transition-colors flex items-center gap-1.5 ${
                   groupByFloor
                     ? "bg-[#0B0B0B] text-[#EEFF2E] border-[#0B0B0B] dark:bg-[#EEFF2E] dark:text-[#0B0B0B] dark:border-[#EEFF2E]"
@@ -150,7 +185,12 @@ function RoomsPage() {
 
             <div className="flex bg-card border border-border rounded-xl p-1">
               <button
-                onClick={() => setView("grid")}
+                onClick={() => {
+                  if (view !== "grid") {
+                    triggerSectionTransition();
+                    setView("grid");
+                  }
+                }}
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${view === "grid"
                   ? "bg-[#0B0B0B] text-white dark:bg-[#EEFF2E] dark:text-[#0B0B0B]"
                   : "text-muted-foreground hover:text-foreground"
@@ -159,7 +199,12 @@ function RoomsPage() {
                 Grid
               </button>
               <button
-                onClick={() => setView("calendar")}
+                onClick={() => {
+                  if (view !== "calendar") {
+                    triggerSectionTransition();
+                    setView("calendar");
+                  }
+                }}
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1 transition-colors ${view === "calendar"
                   ? "bg-[#0B0B0B] text-white dark:bg-[#EEFF2E] dark:text-[#0B0B0B]"
                   : "text-muted-foreground hover:text-foreground"
@@ -176,7 +221,12 @@ function RoomsPage() {
           <div className="flex flex-wrap items-center gap-2 pt-1">
             <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mr-1">Floor:</span>
             <button
-              onClick={() => setSelectedFloor("all")}
+              onClick={() => {
+                if (selectedFloor !== "all") {
+                  triggerSectionTransition();
+                  setSelectedFloor("all");
+                }
+              }}
               className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all ${
                 selectedFloor === "all"
                   ? "bg-[#0B0B0B] text-[#EEFF2E] dark:bg-[#EEFF2E] dark:text-[#0B0B0B]"
@@ -190,7 +240,12 @@ function RoomsPage() {
               return (
                 <button
                   key={floor}
-                  onClick={() => setSelectedFloor(floor)}
+                  onClick={() => {
+                    if (selectedFloor !== floor) {
+                      triggerSectionTransition();
+                      setSelectedFloor(floor);
+                    }
+                  }}
                   className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all ${
                     selectedFloor === floor
                       ? "bg-[#0B0B0B] text-[#EEFF2E] dark:bg-[#EEFF2E] dark:text-[#0B0B0B]"
@@ -205,8 +260,14 @@ function RoomsPage() {
         )}
       </div>
 
-      {view === "grid" ? (
-        filtered.length === 0 ? (
+      {isSectionTransitioning ? (
+        view === "calendar" ? (
+          <CalendarSkeleton />
+        ) : (
+          <RoomsGridSkeleton count={6} />
+        )
+      ) : view === "grid" ? (
+        filtered.length === 0 && !loadingStates.addRoom ? (
           <div className="rounded-2xl bg-card border border-border p-12 text-center text-muted-foreground">
             <BedDouble className="mx-auto mb-3 opacity-40" size={36} />
             <p className="text-sm font-semibold text-foreground">No rooms found</p>
@@ -247,6 +308,7 @@ function RoomsPage() {
                         />
                       );
                     })}
+                    {loadingStates.addRoom && <RoomCardSkeleton />}
                   </div>
                 </div>
               );
@@ -267,10 +329,13 @@ function RoomsPage() {
                 />
               );
             })}
+            {loadingStates.addRoom && <RoomCardSkeleton />}
           </div>
         )
       ) : (
-        <CalendarView rooms={rooms} />
+        <Suspense fallback={<CalendarSkeleton />}>
+          <RoomsCalendarView rooms={rooms} />
+        </Suspense>
       )}
 
       {open && <RoomFormModal room={editing} onClose={() => { setOpen(false); setEditing(null); }} onSave={save} />}
@@ -390,9 +455,10 @@ function RoomCard({
   );
 }
 
-function RoomFormModal({ room, onClose, onSave }: { room: Room | null; onClose: () => void; onSave: (r: Room) => void }) {
+function RoomFormModal({ room, onClose, onSave }: { room: Room | null; onClose: () => void; onSave: (r: Room) => Promise<void> | void }) {
   const { activeHostel, hostels, isPortfolioView } = useHostel();
   const [mounted, setMounted] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   useEffect(() => { setMounted(true); }, []);
 
   const [form, setForm] = useState<Room>(
@@ -437,7 +503,7 @@ function RoomFormModal({ room, onClose, onSave }: { room: Room | null; onClose: 
     }));
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.number.trim()) {
       toast.error("Please enter a room number");
@@ -447,7 +513,12 @@ function RoomFormModal({ room, onClose, onSave }: { room: Room | null; onClose: 
       toast.error("Capacity must be at least 1 bed");
       return;
     }
-    onSave(form);
+    setSubmitting(true);
+    try {
+      await onSave(form);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   if (!mounted) return null;
@@ -598,16 +669,26 @@ function RoomFormModal({ room, onClose, onSave }: { room: Room | null; onClose: 
           <div className="px-6 py-4 border-t border-border shrink-0 bg-card flex items-center justify-end gap-2.5">
             <button
               type="button"
+              disabled={submitting}
               onClick={onClose}
-              className="px-4 py-2.5 rounded-xl border border-border bg-card text-foreground text-sm font-medium hover:bg-muted transition-colors"
+              className="px-4 py-2.5 rounded-xl border border-border bg-card text-foreground text-sm font-medium hover:bg-muted transition-colors disabled:opacity-50"
             >
               Cancel
             </button>
             <button
               type="submit"
-              className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#EEFF2E] text-[#0B0B0B] text-sm font-semibold hover:brightness-95 active:scale-[0.98] transition-all shadow-sm"
+              disabled={submitting}
+              className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#EEFF2E] text-[#0B0B0B] text-sm font-semibold hover:brightness-95 active:scale-[0.98] transition-all shadow-sm disabled:opacity-60 disabled:cursor-not-allowed"
             >
-              <Check size={16} /> Save Room
+              {submitting ? (
+                <>
+                  <Loader2 size={16} className="animate-spin" /> Saving…
+                </>
+              ) : (
+                <>
+                  <Check size={16} /> Save Room
+                </>
+              )}
             </button>
           </div>
         </form>
@@ -626,62 +707,4 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
       {children}
     </label>
   );
-}
-
-function CalendarView({ rooms }: { rooms: Room[] }) {
-  const days = Array.from({ length: 14 }, (_, i) => {
-    const d = new Date();
-    d.setDate(d.getDate() + i);
-    return d;
-  });
-  return (
-    <div className="rounded-2xl bg-card border border-border overflow-hidden shadow-sm">
-      <div className="overflow-x-auto">
-        <table className="w-full text-xs min-w-[720px]">
-          <thead className="bg-muted/70">
-            <tr>
-              <th className="text-left p-3 font-semibold sticky left-0 bg-muted z-10 text-foreground">Room</th>
-              {days.map((d) => (
-                <th key={d.toISOString()} className="p-2 font-medium text-muted-foreground min-w-[44px]">
-                  <div>{d.toLocaleDateString("en-IN", { weekday: "short" })[0]}</div>
-                  <div className="text-foreground font-semibold">{d.getDate()}</div>
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rooms.map((r) => (
-              <tr key={r.id} className="border-t border-border">
-                <td className="p-3 font-medium sticky left-0 bg-card text-foreground">
-                  <div>Room {r.number}</div>
-                  <div className="text-[10px] text-muted-foreground">{r.type}</div>
-                </td>
-                {days.map((d, i) => {
-                  const occupied = r.occupied / r.capacity;
-                  const cellState = r.status === "maintenance" ? "maint" : occupied >= 1 ? "full" : occupied > 0 ? "partial" : "free";
-                  const cls = {
-                    free: "bg-emerald-500/15",
-                    partial: "bg-blue-500/15",
-                    full: "bg-black/10 dark:bg-white/10",
-                    maint: "bg-amber-500/20",
-                  }[cellState];
-                  return <td key={i} className={`p-2 border-l border-border/40 ${cls}`} />;
-                })}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <div className="flex flex-wrap gap-4 p-3.5 border-t border-border text-xs text-muted-foreground">
-        <Legend color="bg-emerald-500" label="Available" />
-        <Legend color="bg-blue-500" label="Partially occupied" />
-        <Legend color="bg-foreground" label="Fully occupied" />
-        <Legend color="bg-amber-500" label="Maintenance" />
-      </div>
-    </div>
-  );
-}
-
-function Legend({ color, label }: { color: string; label: string }) {
-  return <span className="inline-flex items-center gap-1.5"><span className={`w-2.5 h-2.5 rounded-full ${color}`} /> {label}</span>;
 }

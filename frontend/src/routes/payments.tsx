@@ -1,25 +1,43 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useMemo, useState, useEffect } from "react";
+import { lazy, Suspense, useMemo, useState, useEffect } from "react";
 import { createPortal } from "react-dom";
-import { Plus, Banknote, Smartphone, Building2, X, Check, Download, Printer } from "lucide-react";
-import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Plus, Banknote, Smartphone, Building2, X, Check, Download, Printer, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { SectionHeader } from "@/components/ui-kit/SectionHeader";
+import {
+  ChartCardSkeleton,
+  PaymentRowSkeleton,
+  PaymentsSkeleton,
+} from "@/components/ui-kit/PageSkeletons";
+import { useSectionTransition } from "@/hooks/use-section-transition";
 import { type Payment, formatINR } from "@/lib/mockData";
 import { useHostel } from "@/lib/hostelContext";
 
+const PaymentsRevenueChart = lazy(() => import("@/components/charts/PaymentsRevenueChart"));
+
 export const Route = createFileRoute("/payments")({
   head: () => ({ meta: [{ title: "Payments — HostelDesk" }, { name: "description", content: "Record rent payments and view revenue analytics." }] }),
+  pendingComponent: PaymentsSkeleton,
   component: PaymentsPage,
 });
 
 const methodIcon = { Cash: Banknote, UPI: Smartphone, "Bank Transfer": Building2 } as const;
 
 function PaymentsPage() {
-  const { payments: items, addPayment, activeHostel, isPortfolioView, tenants } = useHostel();
+  const {
+    payments: items,
+    addPayment,
+    activeHostel,
+    isPortfolioView,
+    tenants,
+    isInitialLoading,
+    isSwitchingHostel,
+    loadingStates,
+  } = useHostel();
   const [open, setOpen] = useState(false);
   const [receipt, setReceipt] = useState<Payment | null>(null);
   const [range, setRange] = useState<"3m" | "6m" | "12m">("6m");
+  const { isTransitioning: isChartTransitioning, triggerTransition: triggerChartTransition } = useSectionTransition(200);
 
   const total = items.reduce((s, p) => s + p.amount, 0);
   const byMethod = useMemo(() => {
@@ -50,12 +68,16 @@ function PaymentsPage() {
     return list;
   }, [items, range]);
 
-  const record = (p: Payment) => {
-    addPayment(p);
+  const record = async (p: Payment) => {
+    await addPayment(p);
     toast.success("Payment recorded", { description: `${p.tenantName} • ${formatINR(p.amount)}` });
     setOpen(false);
     setReceipt(p);
   };
+
+  if (isInitialLoading || isSwitchingHostel) {
+    return <PaymentsSkeleton />;
+  }
 
   return (
     <div className="space-y-5">
@@ -100,7 +122,12 @@ function PaymentsPage() {
             {(["3m", "6m", "12m"] as const).map((r) => (
               <button
                 key={r}
-                onClick={() => setRange(r)}
+                onClick={() => {
+                  if (r !== range) {
+                    triggerChartTransition();
+                    setRange(r);
+                  }
+                }}
                 className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all ${
                   range === r
                     ? "bg-[#0B0B0B] text-white dark:bg-[#EEFF2E] dark:text-[#0B0B0B] shadow-sm"
@@ -112,33 +139,26 @@ function PaymentsPage() {
             ))}
           </div>
         </div>
-        <div className="h-72 -ml-2">
-          <ResponsiveContainer>
-            <AreaChart data={data}>
-              <defs>
-                <linearGradient id="revenueGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#0B0B0B" stopOpacity={0.15} />
-                  <stop offset="100%" stopColor="#0B0B0B" stopOpacity={0} />
-                </linearGradient>
-              </defs>
-              <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" vertical={false} />
-              <XAxis dataKey="month" tick={{ fontSize: 12, fill: "#6B7280" }} axisLine={false} tickLine={false} />
-              <YAxis tick={{ fontSize: 12, fill: "#6B7280" }} axisLine={false} tickLine={false} />
-              <Tooltip
-                contentStyle={{ borderRadius: 12, border: "1px solid #E5E7EB", background: "#FFFFFF", color: "#0B0B0B" }}
-                formatter={(v: number) => [formatINR(v), "Revenue"]}
-              />
-              <Area type="monotone" dataKey="revenue" stroke="#0B0B0B" strokeWidth={2.5} fill="url(#revenueGrad)" />
-            </AreaChart>
-          </ResponsiveContainer>
-        </div>
+        {isChartTransitioning ? (
+          <ChartCardSkeleton heightClass="h-72" />
+        ) : (
+          <Suspense fallback={<ChartCardSkeleton heightClass="h-72" />}>
+            <PaymentsRevenueChart data={data} />
+          </Suspense>
+        )}
       </div>
 
       <div className="rounded-2xl bg-card border border-border overflow-hidden">
-        <div className="p-4 border-b border-border bg-card">
+        <div className="p-4 border-b border-border bg-card flex items-center justify-between">
           <h3 className="font-semibold text-foreground text-sm">Recent payments</h3>
+          {loadingStates.addPayment && (
+            <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+              <Loader2 size={12} className="animate-spin" /> Syncing new payment…
+            </span>
+          )}
         </div>
         <div className="divide-y divide-border">
+          {loadingStates.addPayment && <PaymentRowSkeleton />}
           {items.length === 0 ? (
             <div className="p-12 text-center text-muted-foreground">
               <p className="text-sm font-medium">No payments recorded yet</p>
@@ -202,9 +222,10 @@ function PaymentsPage() {
   );
 }
 
-function PaymentModal({ onClose, onSave }: { onClose: () => void; onSave: (p: Payment) => void }) {
+function PaymentModal({ onClose, onSave }: { onClose: () => void; onSave: (p: Payment) => Promise<void> | void }) {
   const { activeHostel, tenants } = useHostel();
   const [mounted, setMounted] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   useEffect(() => { setMounted(true); }, []);
   const defaultTenant = tenants[0] || { name: "", roomNumber: "", rentAmount: 0 };
   const [form, setForm] = useState<Payment>({
@@ -253,7 +274,18 @@ function PaymentModal({ onClose, onSave }: { onClose: () => void; onSave: (p: Pa
         </div>
 
         {/* Form Body - Scrollable */}
-        <form onSubmit={(e) => { e.preventDefault(); onSave(form); }} className="flex flex-col flex-1 min-h-0 overflow-hidden">
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setSubmitting(true);
+            try {
+              await onSave(form);
+            } finally {
+              setSubmitting(false);
+            }
+          }}
+          className="flex flex-col flex-1 min-h-0 overflow-hidden"
+        >
           <div className="p-6 overflow-y-auto space-y-4 flex-1">
             <div>
               <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1 block">Tenant</label>
@@ -329,16 +361,26 @@ function PaymentModal({ onClose, onSave }: { onClose: () => void; onSave: (p: Pa
           <div className="px-6 py-4 border-t border-border shrink-0 bg-card flex items-center justify-end gap-2.5">
             <button
               type="button"
+              disabled={submitting}
               onClick={onClose}
-              className="px-4 py-2.5 rounded-xl border border-border bg-card text-foreground text-sm font-medium hover:bg-muted transition-colors"
+              className="px-4 py-2.5 rounded-xl border border-border bg-card text-foreground text-sm font-medium hover:bg-muted transition-colors disabled:opacity-50"
             >
               Cancel
             </button>
             <button
               type="submit"
-              className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#EEFF2E] text-[#0B0B0B] text-sm font-semibold hover:brightness-95 active:scale-[0.98] shadow-sm transition-all"
+              disabled={submitting}
+              className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#EEFF2E] text-[#0B0B0B] text-sm font-semibold hover:brightness-95 active:scale-[0.98] shadow-sm transition-all disabled:opacity-60 disabled:cursor-not-allowed"
             >
-              <Check size={16} /> Record Payment
+              {submitting ? (
+                <>
+                  <Loader2 size={16} className="animate-spin" /> Recording…
+                </>
+              ) : (
+                <>
+                  <Check size={16} /> Record Payment
+                </>
+              )}
             </button>
           </div>
         </form>

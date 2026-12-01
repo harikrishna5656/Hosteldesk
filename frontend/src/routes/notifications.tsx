@@ -3,10 +3,16 @@ import { useState } from "react";
 import { IndianRupee, Wrench, BedDouble, AlertTriangle, Check, Bell } from "lucide-react";
 import { toast } from "sonner";
 import { SectionHeader } from "@/components/ui-kit/SectionHeader";
+import {
+  NotificationsListSkeleton,
+  NotificationsSkeleton,
+} from "@/components/ui-kit/PageSkeletons";
+import { useSectionTransition } from "@/hooks/use-section-transition";
 import { useHostel } from "@/lib/hostelContext";
 
 export const Route = createFileRoute("/notifications")({
   head: () => ({ meta: [{ title: "Notifications — HostelDesk" }, { name: "description", content: "Rent reminders, expense alerts and room availability updates." }] }),
+  pendingComponent: NotificationsSkeleton,
   component: NotificationsPage,
 });
 
@@ -22,9 +28,10 @@ const typeMeta = {
 } as const;
 
 function NotificationsPage() {
-  const { activeHostel, isPortfolioView } = useHostel();
+  const { activeHostel, isPortfolioView, isInitialLoading, isSwitchingHostel } = useHostel();
   const [items, setItems] = useState<N[]>(seed);
   const [tab, setTab] = useState<"all" | "unread">("all");
+  const { isTransitioning: isTabTransitioning, triggerTransition: triggerTabTransition } = useSectionTransition(180);
   const filtered = tab === "unread" ? items.filter((i) => !i.read) : items;
   const unread = items.filter((i) => !i.read).length;
 
@@ -33,6 +40,10 @@ function NotificationsPage() {
     toast.success("All notifications marked as read");
   };
   const toggle = (id: string) => setItems((p) => p.map((i) => (i.id === id ? { ...i, read: true } : i)));
+
+  if (isInitialLoading || isSwitchingHostel) {
+    return <NotificationsSkeleton />;
+  }
 
   return (
     <div className="space-y-5 max-w-3xl mx-auto">
@@ -52,7 +63,12 @@ function NotificationsPage() {
         {(["all", "unread"] as const).map((t) => (
           <button
             key={t}
-            onClick={() => setTab(t)}
+            onClick={() => {
+              if (t !== tab) {
+                triggerTabTransition();
+                setTab(t);
+              }
+            }}
             className={`px-4 py-2 rounded-xl text-xs font-semibold capitalize transition-all ${
               tab === t
                 ? "bg-[#0B0B0B] text-white dark:bg-[#EEFF2E] dark:text-[#0B0B0B] shadow-sm"
@@ -65,7 +81,9 @@ function NotificationsPage() {
       </div>
 
       <div className="rounded-2xl bg-card border border-border overflow-hidden">
-        {filtered.length === 0 ? (
+        {isTabTransitioning ? (
+          <NotificationsListSkeleton count={4} />
+        ) : filtered.length === 0 ? (
           <div className="p-12 text-center text-muted-foreground">
             <Bell className="mx-auto mb-3 opacity-30" size={36} />
             <p className="text-sm font-medium text-foreground">Nothing here</p>

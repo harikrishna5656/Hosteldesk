@@ -1,7 +1,8 @@
 import { useState, useRef, useEffect } from "react";
-import { Building2, ChevronDown, Check, Plus, Layers, MapPin } from "lucide-react";
+import { Building2, ChevronDown, Check, Plus, Layers, MapPin, Loader2 } from "lucide-react";
 import { useHostel } from "@/lib/hostelContext";
 import { AddHostelDialog } from "../dialogs/AddHostelDialog";
+import { Skeleton } from "@/components/ui/skeleton";
 
 export function HostelSwitcher({
   compact = false,
@@ -10,7 +11,16 @@ export function HostelSwitcher({
   compact?: boolean;
   direction?: "up" | "down";
 }) {
-  const { hostels, activeHostelId, activeHostel, isPortfolioView, setActiveHostelId, allRooms } = useHostel();
+  const {
+    hostels,
+    activeHostelId,
+    activeHostel,
+    isPortfolioView,
+    setActiveHostelId,
+    allRooms,
+    isInitialLoading,
+    isSwitchingHostel,
+  } = useHostel();
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [addModalOpen, setAddModalOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -49,30 +59,43 @@ export function HostelSwitcher({
             {isPortfolioView ? <Layers size={16} /> : <Building2 size={16} />}
           </div>
           <div className="min-w-0 text-left">
-            <div className="flex items-center gap-1.5">
-              <span className="text-xs font-semibold truncate leading-tight block">
-                {isPortfolioView ? "All Hostels" : activeHostel?.name ?? "Select Hostel"}
-              </span>
-              {!isPortfolioView && activeHostel?.type && (
-                <span
-                  className={`text-[9px] px-1.5 py-0.2 rounded font-medium border ${
-                    activeHostel.type === "Boys"
-                      ? "bg-blue-500/10 text-[#2563EB] border-blue-500/20"
-                      : activeHostel.type === "Girls"
-                      ? "bg-pink-500/10 text-pink-600 border-pink-500/20"
-                      : "bg-emerald-500/10 text-[#16A34A] border-emerald-500/20"
-                  }`}
-                >
-                  {activeHostel.type}
-                </span>
-              )}
-            </div>
-            <p className={`text-[11px] truncate leading-tight mt-0.5 ${compact ? "text-[#9CA3AF]" : "text-muted-foreground"}`}>
-              {isPortfolioView ? "Portfolio Overview" : `${activeHostel?.city ?? "City"} • ${activeHostel?.code ?? "Code"}`}
-            </p>
+            {isInitialLoading ? (
+              <div className="space-y-1">
+                <Skeleton className={`h-3.5 w-24 ${compact ? "bg-white/15" : ""}`} />
+                <Skeleton className={`h-2.5 w-20 ${compact ? "bg-white/10" : ""}`} />
+              </div>
+            ) : (
+              <>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs font-semibold truncate leading-tight block">
+                    {isPortfolioView ? "All Hostels" : activeHostel?.name ?? "Select Hostel"}
+                  </span>
+                  {!isPortfolioView && activeHostel?.type && (
+                    <span
+                      className={`text-[9px] px-1.5 py-0.2 rounded font-medium border ${
+                        activeHostel.type === "Boys"
+                          ? "bg-blue-500/10 text-[#2563EB] border-blue-500/20"
+                          : activeHostel.type === "Girls"
+                          ? "bg-pink-500/10 text-pink-600 border-pink-500/20"
+                          : "bg-emerald-500/10 text-[#16A34A] border-emerald-500/20"
+                      }`}
+                    >
+                      {activeHostel.type}
+                    </span>
+                  )}
+                </div>
+                <p className={`text-[11px] truncate leading-tight mt-0.5 ${compact ? "text-[#9CA3AF]" : "text-muted-foreground"}`}>
+                  {isPortfolioView ? "Portfolio Overview" : `${activeHostel?.city ?? "City"} • ${activeHostel?.code ?? "Code"}`}
+                </p>
+              </>
+            )}
           </div>
         </div>
-        <ChevronDown size={14} className={`shrink-0 ml-auto ${compact ? "text-[#9CA3AF]" : "text-muted-foreground"}`} />
+        {isSwitchingHostel ? (
+          <Loader2 size={14} className={`shrink-0 ml-auto animate-spin ${compact ? "text-[#EEFF2E]" : "text-foreground"}`} />
+        ) : (
+          <ChevronDown size={14} className={`shrink-0 ml-auto ${compact ? "text-[#9CA3AF]" : "text-muted-foreground"}`} />
+        )}
       </button>
 
       {/* Dropdown Menu */}
