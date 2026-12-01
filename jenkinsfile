@@ -1,5 +1,18 @@
 pipeline {
+  
   agent any
+
+  parameters {
+    string(name: 'BRANCH', defaultValue: 'firstbranch', description: 'Branch to build')
+    booleanParam(name: 'DEPLOY', defaultValue: true, description: 'Untick to only build and test, without deploying to the live server')
+  }
+
+  options {
+    skipDefaultCheckout(true)
+    timeout(time: 30, unit: 'MINUTES')
+    disableConcurrentBuilds()
+    buildDiscarder(logRotator(numToKeepStr: '10'))
+  }
 
   options {
     timeout(time: 30, unit: 'MINUTES')
@@ -15,8 +28,20 @@ pipeline {
   }
 
   stages {
-    stage('Checkout') {
-      steps { checkout scm }
+        stage('Checkout') {
+      steps {
+        script {
+          if (!params.BRANCH?.trim()) { error('Branch name is empty') }
+          currentBuild.displayName = "#${env.BUILD_NUMBER} ${params.BRANCH}"
+        }
+        checkout([$class: 'GitSCM',
+          branches: [[name: "*/${params.BRANCH.trim()}"]],
+          userRemoteConfigs: [[
+            url: 'https://github.com/harikrishna5656/Hosteldesk.git',
+            credentialsId: 'github-creds'
+          ]]
+        ])
+      }
     }
 
     stage('Install & Compile') {
@@ -66,6 +91,7 @@ pipeline {
     }
 
     stage('Push to Docker Hub') {
+      when { expression { params.DEPLOY } }
       steps {
         withCredentials([usernamePassword(credentialsId: 'dockerhub-creds',
                          usernameVariable: 'DH_USER', passwordVariable: 'DH_PASS')]) {
@@ -81,6 +107,7 @@ pipeline {
     }
 
     stage('Deploy to EC2') {
+      when { expression { params.DEPLOY } }
       steps {
         withCredentials([usernamePassword(credentialsId: 'dockerhub-creds',
                          usernameVariable: 'DH_USER', passwordVariable: 'DH_PASS')]) {
@@ -97,6 +124,7 @@ pipeline {
     }
 
     stage('Health Check') {
+      when { expression { params.DEPLOY } }
       steps {
         sshagent(credentials: ['ec2-ssh-key']) {
           sh '''
