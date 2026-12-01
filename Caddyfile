@@ -1,0 +1,7 @@
+app.hosteldesk.in {
+	reverse_proxy frontend:3000
+}
+
+api.hosteldesk.in {
+	reverse_proxy backend:3001
+}

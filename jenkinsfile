@@ -10,6 +10,7 @@ pipeline {
   environment {
     DOCKER_REPO = 'hosteldesk/hostelpms'
     SERVER_IP   = '13.202.104.90'
+    API_URL     = 'https://api.hosteldesk.in'
     TAG         = "${env.BUILD_NUMBER}"
   }
 
@@ -27,13 +28,13 @@ pipeline {
         }
         stage('Frontend') {
           steps {
-            sh 'docker build --target builder --build-arg VITE_API_URL=http://$SERVER_IP:3001 -t hostelpms-frontend-test:$TAG ./frontend'
+            sh 'docker build --target builder --build-arg VITE_API_URL=$API_URL -t hostelpms-frontend-test:$TAG ./frontend'
           }
         }
       }
     }
 
-      stage('Test') {
+    stage('Test') {
       parallel {
         stage('Backend') {
           steps {
@@ -58,7 +59,7 @@ pipeline {
       steps {
         sh '''
           docker build -t $DOCKER_REPO:backend-$TAG -t $DOCKER_REPO:backend-latest ./backend
-          docker build --build-arg VITE_API_URL=http://$SERVER_IP:3001 \
+          docker build --build-arg VITE_API_URL=$API_URL \
             -t $DOCKER_REPO:frontend-$TAG -t $DOCKER_REPO:frontend-latest ./frontend
         '''
       }
@@ -86,6 +87,7 @@ pipeline {
           sshagent(credentials: ['ec2-ssh-key']) {
             sh '''
               scp -o StrictHostKeyChecking=no docker-compose.prod.yml ubuntu@$SERVER_IP:~/hostelpms/docker-compose.yml
+              scp -o StrictHostKeyChecking=no Caddyfile ubuntu@$SERVER_IP:~/hostelpms/Caddyfile
               echo "$DH_PASS" | ssh -o StrictHostKeyChecking=no ubuntu@$SERVER_IP "docker login -u $DH_USER --password-stdin"
               ssh -o StrictHostKeyChecking=no ubuntu@$SERVER_IP "cd ~/hostelpms && docker compose pull && docker compose up -d --remove-orphans && docker image prune -f"
             '''
@@ -94,7 +96,7 @@ pipeline {
       }
     }
 
-        stage('Health Check') {
+    stage('Health Check') {
       steps {
         sshagent(credentials: ['ec2-ssh-key']) {
           sh '''
@@ -116,7 +118,7 @@ pipeline {
   }
 
   post {
-    success { echo "Deployed build #${env.BUILD_NUMBER} to http://${SERVER_IP}:3000" }
+    success { echo "Deployed build #${env.BUILD_NUMBER} to https://app.hosteldesk.in" }
     failure { echo "Build #${env.BUILD_NUMBER} failed. Check the red stage." }
     always  { sh 'docker logout || true' }
   }
