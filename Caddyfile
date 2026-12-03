@@ -1,4 +1,4 @@
-app.hosteldesk.in {
+hosteldesk.in, www.hosteldesk.in, app.hosteldesk.in {
 	reverse_proxy frontend:3000
 }
 
