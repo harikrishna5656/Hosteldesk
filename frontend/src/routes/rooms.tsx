@@ -362,7 +362,7 @@ function RoomCard({
     maintenance: "bg-amber-500/10 text-[#D97706] border-amber-500/20",
   }[room.status];
 
-  const availableBeds = room.capacity - room.occupied;
+  const availableBeds = Math.max(0, room.capacity - room.occupied);
 
   const handleDeleteClick = () => {
     if (!canDelete) {
@@ -456,7 +456,7 @@ function RoomCard({
 }
 
 function RoomFormModal({ room, onClose, onSave }: { room: Room | null; onClose: () => void; onSave: (r: Room) => Promise<void> | void }) {
-  const { activeHostel, hostels, isPortfolioView } = useHostel();
+  const { activeHostel, hostels, isPortfolioView, allRooms } = useHostel();
   const [mounted, setMounted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   useEffect(() => { setMounted(true); }, []);
@@ -509,8 +509,22 @@ function RoomFormModal({ room, onClose, onSave }: { room: Room | null; onClose: 
       toast.error("Please enter a room number");
       return;
     }
+    const duplicate = allRooms.some(
+      (r) =>
+        r.id !== form.id &&
+        r.hostelId === form.hostelId &&
+        String(r.number).trim().toLowerCase() === form.number.trim().toLowerCase()
+    );
+    if (duplicate) {
+      toast.error(`Room ${form.number} already exists in this branch`);
+      return;
+    }
     if (form.capacity < 1) {
       toast.error("Capacity must be at least 1 bed");
+      return;
+    }
+    if (!form.rent || form.rent <= 0) {
+      toast.error("Monthly rent per bed must be greater than 0");
       return;
     }
     setSubmitting(true);

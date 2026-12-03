@@ -194,14 +194,13 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
     setIsFetching(true);
     try {
       const headers = { Authorization: `Bearer ${user.token}` };
-      const hostelParam = isUUID(activeHostelId) ? `?hostelId=${activeHostelId}` : "";
 
       const [hRes, rRes, tRes, pRes, eRes] = await Promise.all([
         fetch(`${API_URL}/api/hostels`, { headers }),
-        fetch(`${API_URL}/api/rooms${hostelParam}`, { headers }),
-        fetch(`${API_URL}/api/tenants${hostelParam}`, { headers }),
-        fetch(`${API_URL}/api/payments${hostelParam}`, { headers }),
-        fetch(`${API_URL}/api/expenses${hostelParam}`, { headers }),
+        fetch(`${API_URL}/api/rooms`, { headers }),
+        fetch(`${API_URL}/api/tenants`, { headers }),
+        fetch(`${API_URL}/api/payments`, { headers }),
+        fetch(`${API_URL}/api/expenses`, { headers }),
       ]);
 
       if (hRes.ok) {
@@ -283,7 +282,7 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
           String(tenant.roomNumber).trim() === String(room.number).trim() &&
           tenant.status !== "left"
       );
-      const computedOccupied = Math.min(room.capacity, Math.max(room.occupied || 0, activeResidentsInRoom.length));
+      const computedOccupied = Math.min(room.capacity, activeResidentsInRoom.length);
       const status: Room["status"] =
         room.status === "maintenance"
           ? "maintenance"
@@ -477,22 +476,6 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
         })
       );
 
-      // Auto record advance if paid
-      if (newTenant.advancePaid && Number(newTenant.advanceAmount) > 0) {
-        const advancePayment: Payment = {
-          id: "p_adv_" + Date.now(),
-          hostelId: targetHostelId,
-          tenantName: newTenant.name,
-          roomNumber: newTenant.roomNumber,
-          amount: Number(newTenant.advanceAmount),
-          method: "UPI",
-          type: "Advance",
-          notes: "Security Deposit advance paid during check-in",
-          date: new Date().toISOString().split("T")[0],
-        };
-        setPaymentsList((prev) => [advancePayment, ...prev]);
-      }
-
       // Live Backend / Supabase API Call
       try {
         if (API_URL) {
@@ -503,7 +486,7 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
           });
           if (res.ok) {
             const saved = await res.json();
-            setTenantsList((prev) => [...prev.filter((t) => t.id !== tempId), saved]);
+            setTenantsList((prev) => [saved, ...prev.filter((t) => t.id !== tempId)]);
           }
         }
       } catch {} finally {
@@ -615,7 +598,7 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
           });
           if (res.ok) {
             const saved = await res.json();
-            setPaymentsList((prev) => [...prev.filter((p) => p.id !== tempId), saved]);
+            setPaymentsList((prev) => [saved, ...prev.filter((p) => p.id !== tempId && p.id !== saved.id)]);
           }
         }
       } catch {} finally {
@@ -646,7 +629,7 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
           });
           if (res.ok) {
             const saved = await res.json();
-            setExpensesList((prev) => [...prev.filter((e) => e.id !== tempId), saved]);
+            setExpensesList((prev) => [saved, ...prev.filter((e) => e.id !== tempId && e.id !== saved.id)]);
           }
         }
       } catch {} finally {

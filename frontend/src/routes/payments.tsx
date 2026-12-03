@@ -39,10 +39,13 @@ function PaymentsPage() {
   const [range, setRange] = useState<"3m" | "6m" | "12m">("6m");
   const { isTransitioning: isChartTransitioning, triggerTransition: triggerChartTransition } = useSectionTransition(200);
 
-  const total = items.reduce((s, p) => s + p.amount, 0);
+  const signedAmount = (p: Payment) => (p.type === "Advance Refund" ? -Math.abs(p.amount) : Math.abs(p.amount));
+  const total = items.reduce((s, p) => s + signedAmount(p), 0);
   const byMethod = useMemo(() => {
     const map: Record<string, number> = { Cash: 0, UPI: 0, "Bank Transfer": 0 };
-    items.forEach((p) => (map[p.method] += p.amount));
+    items.forEach((p) => {
+      map[p.method] = (map[p.method] || 0) + signedAmount(p);
+    });
     return map;
   }, [items]);
 
@@ -63,7 +66,7 @@ function PaymentsPage() {
     items.forEach((p) => {
       const pd = new Date(p.date);
       const bucket = list.find((b) => b.monthIndex === pd.getMonth() && b.year === pd.getFullYear());
-      if (bucket) bucket.revenue += p.amount;
+      if (bucket) bucket.revenue += signedAmount(p);
     });
     return list;
   }, [items, range]);
@@ -277,6 +280,14 @@ function PaymentModal({ onClose, onSave }: { onClose: () => void; onSave: (p: Pa
         <form
           onSubmit={async (e) => {
             e.preventDefault();
+            if (!form.tenantName.trim()) {
+              toast.error("Please select an active tenant");
+              return;
+            }
+            if (!form.amount || form.amount <= 0) {
+              toast.error("Amount must be greater than 0");
+              return;
+            }
             setSubmitting(true);
             try {
               await onSave(form);
@@ -323,11 +334,16 @@ function PaymentModal({ onClose, onSave }: { onClose: () => void; onSave: (p: Pa
             <div>
               <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1 block">Amount (₹) *</label>
               <input
-                type="number"
-                min={1}
+                type="text"
+                inputMode="numeric"
+                maxLength={7}
                 required
-                value={form.amount}
-                onChange={(e) => setForm({ ...form, amount: +e.target.value })}
+                value={form.amount || ""}
+                onChange={(e) => {
+                  const digits = e.target.value.replace(/\D/g, "").slice(0, 7);
+                  setForm({ ...form, amount: digits ? Number(digits) : 0 });
+                }}
+                placeholder="0"
                 className="w-full px-3.5 py-2.5 rounded-xl bg-background border border-border text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-[#0B0B0B] focus:border-[#0B0B0B] dark:focus:ring-[#EEFF2E]"
               />
             </div>
