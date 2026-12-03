@@ -62,10 +62,24 @@ function Dashboard() {
   const totalCapacity = rooms.reduce((s, r) => s + r.capacity, 0);
   const occupied = rooms.reduce((s, r) => s + r.occupied, 0);
   const available = Math.max(0, totalCapacity - occupied);
-  const occupancyPct = totalCapacity > 0 ? Math.round((occupied / totalCapacity) * 100) : 0;
-  
-  const monthlyRev = payments.reduce((s, p) => s + p.amount, 0);
-  const monthlyExp = expenses.reduce((s, e) => s + e.amount, 0);
+  const occupancyPct = totalCapacity > 0 ? Math.min(100, Math.round((occupied / totalCapacity) * 100)) : 0;
+
+  const now = new Date();
+  const curMonth = now.getMonth();
+  const curYear = now.getFullYear();
+  const isThisMonth = (dateStr: string) => {
+    const d = new Date(dateStr);
+    return !isNaN(d.getTime()) && d.getMonth() === curMonth && d.getFullYear() === curYear;
+  };
+  const signedPaymentAmount = (p: { amount: number; type?: string }) =>
+    p.type === "Advance Refund" ? -Math.abs(p.amount) : Math.abs(p.amount);
+
+  const monthlyRev = payments
+    .filter((p) => isThisMonth(p.date))
+    .reduce((s, p) => s + signedPaymentAmount(p), 0);
+  const monthlyExp = expenses
+    .filter((e) => isThisMonth(e.date))
+    .reduce((s, e) => s + e.amount, 0);
   const pendingTenants = tenants.filter((t) => {
     if (t.status !== "active") return false;
     const cycle = getTenantCycleInfo(t);
@@ -79,10 +93,10 @@ function Dashboard() {
   // Dynamic 6-month revenue & expense chart data
   const revenueChartData = useMemo(() => {
     const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    const now = new Date();
+    const chartNow = new Date();
     const result: { month: string; monthIndex: number; year: number; revenue: number; expenses: number }[] = [];
     for (let i = 5; i >= 0; i--) {
-      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      const d = new Date(chartNow.getFullYear(), chartNow.getMonth() - i, 1);
       result.push({
         month: months[d.getMonth()],
         monthIndex: d.getMonth(),
@@ -95,7 +109,7 @@ function Dashboard() {
     payments.forEach((p) => {
       const pd = new Date(p.date);
       const b = result.find((item) => item.monthIndex === pd.getMonth() && item.year === pd.getFullYear());
-      if (b) b.revenue += p.amount;
+      if (b) b.revenue += signedPaymentAmount(p);
     });
 
     expenses.forEach((e) => {
@@ -219,20 +233,21 @@ function Dashboard() {
           value={String(occupied)}
           icon={Users}
           tone="primary"
-          trend={{ value: "8%", up: true }}
+          hint={`${occupancyPct}% occupancy`}
         />
         <StatCard
           label="Active tenants"
           value={String(tenants.filter((t) => t.status === "active").length)}
           icon={Users}
           tone="info"
+          hint={`${pendingTenants.length} dues pending`}
         />
         <StatCard
           label="Net profit"
           value={formatINR(monthlyRev - monthlyExp)}
           icon={TrendingUp}
           tone="accent"
-          trend={{ value: "12%", up: true }}
+          hint={currentMonth}
         />
       </div>
 

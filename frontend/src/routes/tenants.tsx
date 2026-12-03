@@ -595,9 +595,9 @@ function TenantCard({
 
         {/* Contact details */}
         <div className="mt-4 space-y-1.5 text-xs text-muted-foreground">
-          <p className="inline-flex items-center gap-2"><Phone size={13} className="text-muted-foreground/70" /> {tenant.phone}</p>
-          <p className="inline-flex items-center gap-2 truncate"><Mail size={13} className="text-muted-foreground/70" /> {tenant.email}</p>
-          <p className="inline-flex items-center gap-2"><Calendar size={13} className="text-muted-foreground/70" /> Joined {new Date(tenant.checkIn).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</p>
+          <p className="flex items-center gap-2"><Phone size={13} className="text-muted-foreground/70 shrink-0" /> <span>{tenant.phone}</span></p>
+          <p className="flex items-center gap-2 min-w-0"><Mail size={13} className="text-muted-foreground/70 shrink-0" /> <span className="truncate">{tenant.email}</span></p>
+          <p className="flex items-center gap-2"><Calendar size={13} className="text-muted-foreground/70 shrink-0" /> <span>Joined {new Date(tenant.checkIn).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</span></p>
         </div>
 
         {/* Monthly Cycle & Due Period Breakdown */}
@@ -948,13 +948,26 @@ function CheckInModal({
     toast.success("Aadhaar uploaded", { description: "Document attached securely" });
   };
 
-  const validAadhaar = /^\d{4}\s?\d{4}\s?\d{4}$/.test(form.aadhaarNumber.trim());
+  const onlyDigits = (raw: string, maxLen?: number) => {
+    const cleaned = raw.replace(/\D/g, "");
+    return typeof maxLen === "number" ? cleaned.slice(0, maxLen) : cleaned;
+  };
+
+  const formatAadhaar = (raw: string) => {
+    const digits = onlyDigits(raw, 12);
+    return digits.replace(/(\d{4})(?=\d)/g, "$1 ");
+  };
+
+  const validPhone = /^\d{10}$/.test(form.phone);
+  const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim());
+  const validAadhaar = /^\d{4} \d{4} \d{4}$/.test(form.aadhaarNumber.trim());
 
   const checkInStart = new Date(form.checkInDate || Date.now());
   const checkInEnd = addOneMonth(checkInStart);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     if (!selectedHostelId) {
       toast.error("Please select a hostel branch");
       return;
@@ -970,12 +983,30 @@ function CheckInModal({
       });
       return;
     }
-    if (!form.name || !form.phone || !form.rentAmount) {
-      toast.error("Please fill all required fields");
+    if (form.name.trim().length < 2) {
+      toast.error("Invalid name", { description: "Please enter resident's full name (at least 2 characters)" });
+      return;
+    }
+    if (!validPhone) {
+      toast.error("Invalid phone number", { description: "Phone number must contain exactly 10 digits" });
+      return;
+    }
+    if (!validEmail) {
+      toast.error("Invalid email address", { description: "Please enter a valid email address" });
+      return;
+    }
+    const rentVal = Number(form.rentAmount);
+    if (!form.rentAmount || isNaN(rentVal) || rentVal <= 0) {
+      toast.error("Invalid monthly rent", { description: "Monthly rent must be a positive number greater than 0" });
+      return;
+    }
+    const advVal = Number(form.advanceAmount || 0);
+    if (isNaN(advVal) || advVal < 0) {
+      toast.error("Invalid advance amount", { description: "Security advance must be 0 or a positive number" });
       return;
     }
     if (!validAadhaar) {
-      toast.error("Invalid Aadhaar number", { description: "Must be 12 digits" });
+      toast.error("Invalid Aadhaar number", { description: "Aadhaar must be exactly 12 digits (XXXX XXXX XXXX)" });
       return;
     }
     if (!aadhaarFile) {
@@ -1148,15 +1179,23 @@ function CheckInModal({
               </Field>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <Field label="Phone *">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Field label="Phone (10 digits) *">
                 <input
                   required
+                  type="tel"
+                  inputMode="numeric"
+                  maxLength={10}
                   value={form.phone}
-                  onChange={(e) => set("phone", e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-border bg-background text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-[#0B0B0B] focus:border-[#0B0B0B] dark:focus:ring-[#EEFF2E]"
-                  placeholder="+91 ..."
+                  onChange={(e) => set("phone", onlyDigits(e.target.value, 10))}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-border bg-background text-sm text-foreground font-mono placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-[#0B0B0B] focus:border-[#0B0B0B] dark:focus:ring-[#EEFF2E]"
+                  placeholder="9876543210"
                 />
+                {form.phone && !validPhone && (
+                  <p className="text-[11px] text-red-600 mt-1 font-medium">
+                    Must be exactly 10 digits ({form.phone.length}/10)
+                  </p>
+                )}
               </Field>
               <Field label="Email (for reminders) *">
                 <input
@@ -1190,10 +1229,11 @@ function CheckInModal({
                 <Field label="Agreed Monthly Rent (₹) *">
                   <input
                     required
-                    type="number"
-                    min={0}
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={7}
                     value={form.rentAmount}
-                    onChange={(e) => set("rentAmount", e.target.value)}
+                    onChange={(e) => set("rentAmount", onlyDigits(e.target.value, 7))}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-border bg-background text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-[#0B0B0B] focus:border-[#0B0B0B] dark:focus:ring-[#EEFF2E]"
                     placeholder="e.g. 6000"
                   />
@@ -1202,10 +1242,11 @@ function CheckInModal({
                 <Field label="Security Advance Amount (₹) *">
                   <input
                     required
-                    type="number"
-                    min={0}
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={7}
                     value={form.advanceAmount}
-                    onChange={(e) => set("advanceAmount", e.target.value)}
+                    onChange={(e) => set("advanceAmount", onlyDigits(e.target.value, 7))}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-border bg-background text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-[#0B0B0B] focus:border-[#0B0B0B] dark:focus:ring-[#EEFF2E]"
                     placeholder="e.g. 2000"
                   />
@@ -1274,17 +1315,21 @@ function CheckInModal({
                 <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-red-500/10 text-red-600 border border-red-500/20">REQUIRED</span>
               </div>
 
-              <Field label="Aadhaar number *">
+              <Field label="Aadhaar number (12 digits) *">
                 <input
                   required
+                  type="text"
+                  inputMode="numeric"
                   value={form.aadhaarNumber}
-                  onChange={(e) => set("aadhaarNumber", e.target.value)}
+                  onChange={(e) => set("aadhaarNumber", formatAadhaar(e.target.value))}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-border bg-background text-sm text-foreground placeholder:text-muted-foreground tracking-wider font-mono focus:outline-none focus:ring-2 focus:ring-[#0B0B0B] focus:border-[#0B0B0B] dark:focus:ring-[#EEFF2E]"
                   placeholder="XXXX XXXX XXXX"
                   maxLength={14}
                 />
                 {form.aadhaarNumber && !validAadhaar && (
-                  <p className="text-[11px] text-red-600 mt-1 font-medium">Must be 12 digits</p>
+                  <p className="text-[11px] text-red-600 mt-1 font-medium">
+                    Must be 12 digits ({form.aadhaarNumber.replace(/\D/g, "").length}/12)
+                  </p>
                 )}
               </Field>
 
@@ -1570,10 +1615,11 @@ function CheckOutModal({
               {noticeStatus !== "proper_notice" && (
                 <Field label="Negligence / Short Notice Penalty (₹) *">
                   <input
-                    type="number"
-                    min={0}
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={7}
                     value={negligencePenalty}
-                    onChange={(e) => setNegligencePenalty(e.target.value)}
+                    onChange={(e) => setNegligencePenalty(e.target.value.replace(/\D/g, "").slice(0, 7))}
                     className="w-full px-3.5 py-2 rounded-xl border border-border bg-background text-sm text-foreground font-semibold focus:outline-none focus:ring-2 focus:ring-[#0B0B0B] focus:border-[#0B0B0B] dark:focus:ring-[#EEFF2E]"
                     placeholder="e.g. 500"
                   />
@@ -1589,10 +1635,11 @@ function CheckOutModal({
 
               <Field label="Maintenance / Damage Deduction (₹)">
                 <input
-                  type="number"
-                  min={0}
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={7}
                   value={maintenanceDeduction}
-                  onChange={(e) => setMaintenanceDeduction(e.target.value)}
+                  onChange={(e) => setMaintenanceDeduction(e.target.value.replace(/\D/g, "").slice(0, 7))}
                   className="w-full px-3.5 py-2 rounded-xl border border-border bg-background text-sm text-foreground font-semibold focus:outline-none focus:ring-2 focus:ring-[#0B0B0B] focus:border-[#0B0B0B] dark:focus:ring-[#EEFF2E]"
                   placeholder="e.g. 500"
                 />
@@ -1712,9 +1759,14 @@ function CollectRentModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const numericAmount = Number(amount);
+    if (!amount || isNaN(numericAmount) || numericAmount <= 0) {
+      toast.error("Please enter a valid rent amount greater than 0");
+      return;
+    }
     setSubmitting(true);
     try {
-      await onConfirm(tenant, Number(amount) || tenant.rentAmount, method, notes);
+      await onConfirm(tenant, numericAmount, method, notes);
     } finally {
       setSubmitting(false);
     }
@@ -1759,10 +1811,11 @@ function CollectRentModal({
           <Field label="Rent Amount (₹) *">
             <input
               required
-              type="number"
-              min={1}
+              type="text"
+              inputMode="numeric"
+              maxLength={7}
               value={amount}
-              onChange={(e) => setAmount(e.target.value)}
+              onChange={(e) => setAmount(e.target.value.replace(/\D/g, "").slice(0, 7))}
               className="w-full px-3.5 py-2.5 rounded-xl border border-border bg-background text-sm text-foreground font-semibold focus:outline-none focus:ring-2 focus:ring-[#0B0B0B] focus:border-[#0B0B0B] dark:focus:ring-[#EEFF2E]"
             />
           </Field>

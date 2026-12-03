@@ -46,10 +46,20 @@ export function formatCycleDateFull(date: Date): string {
 /**
  * Computes exact monthly cycle dates, due status and renewal information for a tenant
  */
+function toLocalDayStart(input: string | Date): Date {
+  if (typeof input === "string" && /^\d{4}-\d{2}-\d{2}$/.test(input)) {
+    const [y, m, d] = input.split("-").map(Number);
+    return new Date(y, m - 1, d);
+  }
+  const dt = new Date(input);
+  return new Date(dt.getFullYear(), dt.getMonth(), dt.getDate());
+}
+
 export function getTenantCycleInfo(tenant: Tenant, referenceDate = new Date()): TenantCycleInfo {
-  const checkInDate = new Date(tenant.checkIn || Date.now());
-  const cycleStart = tenant.cycleStartDate ? new Date(tenant.cycleStartDate) : checkInDate;
-  const cycleEnd = tenant.cycleEndDate ? new Date(tenant.cycleEndDate) : addOneMonth(cycleStart);
+  const checkInDate = toLocalDayStart(tenant.checkIn || new Date());
+  const cycleStart = tenant.cycleStartDate ? toLocalDayStart(tenant.cycleStartDate) : checkInDate;
+  const cycleEnd = tenant.cycleEndDate ? toLocalDayStart(tenant.cycleEndDate) : addOneMonth(cycleStart);
+  const today = toLocalDayStart(referenceDate);
 
   const nextCycleStart = new Date(cycleEnd);
   const nextCycleEnd = addOneMonth(nextCycleStart);
@@ -57,7 +67,7 @@ export function getTenantCycleInfo(tenant: Tenant, referenceDate = new Date()): 
   const cycleLabel = `${formatCycleDate(cycleStart)} – ${formatCycleDate(cycleEnd)}`;
   const nextCycleLabel = `${formatCycleDate(nextCycleStart)} – ${formatCycleDate(nextCycleEnd)}`;
 
-  const diffTime = cycleEnd.getTime() - referenceDate.getTime();
+  const diffTime = cycleEnd.getTime() - today.getTime();
   const daysRemaining = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
   const isPastDue = daysRemaining <= 0;
 

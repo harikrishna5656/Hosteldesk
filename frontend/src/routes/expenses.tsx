@@ -53,12 +53,18 @@ function ExpensesPage() {
     return Object.entries(map).map(([name, value]) => ({ name, value }));
   }, [items]);
   const byMonth = useMemo(() => {
-    const map: Record<string, number> = {};
+    const map: Record<string, { label: string; amount: number }> = {};
     items.forEach((e) => {
-      const k = new Date(e.date).toLocaleDateString("en-IN", { month: "short" });
-      map[k] = (map[k] ?? 0) + e.amount;
+      const d = new Date(e.date);
+      if (isNaN(d.getTime())) return;
+      const sortKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+      const label = d.toLocaleDateString("en-IN", { month: "short" });
+      if (!map[sortKey]) map[sortKey] = { label, amount: 0 };
+      map[sortKey].amount += e.amount;
     });
-    return Object.entries(map).map(([month, amount]) => ({ month, amount })).reverse();
+    return Object.entries(map)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([, v]) => ({ month: v.label, amount: v.amount }));
   }, [items]);
 
   const add = async (e: Expense) => {
@@ -202,13 +208,15 @@ function ExpenseModal({ onClose, onSave }: { onClose: () => void; onSave: (e: Ex
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            if (form.amount > 0) {
-              setSubmitting(true);
-              try {
-                await onSave(form);
-              } finally {
-                setSubmitting(false);
-              }
+            if (!form.amount || form.amount <= 0) {
+              toast.error("Please enter an expense amount greater than 0");
+              return;
+            }
+            setSubmitting(true);
+            try {
+              await onSave(form);
+            } finally {
+              setSubmitting(false);
             }
           }}
           className="flex flex-col flex-1 min-h-0 overflow-hidden"
@@ -242,11 +250,15 @@ function ExpenseModal({ onClose, onSave }: { onClose: () => void; onSave: (e: Ex
               <div>
                 <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1 block">Amount (₹) *</label>
                 <input
-                  type="number"
-                  min={1}
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={7}
                   required
                   value={form.amount || ""}
-                  onChange={(e) => setForm({ ...form, amount: +e.target.value })}
+                  onChange={(e) => {
+                    const digits = e.target.value.replace(/\D/g, "").slice(0, 7);
+                    setForm({ ...form, amount: digits ? Number(digits) : 0 });
+                  }}
                   className="w-full px-3.5 py-2.5 rounded-xl bg-background border border-border text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-[#0B0B0B] focus:border-[#0B0B0B] dark:focus:ring-[#EEFF2E]"
                   placeholder="0"
                 />

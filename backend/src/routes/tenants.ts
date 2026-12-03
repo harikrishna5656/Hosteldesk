@@ -117,10 +117,23 @@ router.post('/', async (req: Request, res: Response): Promise<void> => {
       ? String(hostelId)
       : ownedHostelIds[0];
 
+    let resolvedRoomId: string | null = isUUID(roomId) ? String(roomId) : null;
+    if (!resolvedRoomId) {
+      const { data: matchedRoom } = await supabase
+        .from('rooms')
+        .select('id')
+        .eq('hostel_id', targetHostelId)
+        .eq('room_number', String(roomNumber).trim())
+        .maybeSingle();
+      if (matchedRoom?.id) {
+        resolvedRoomId = matchedRoom.id;
+      }
+    }
+
     const insertData: Record<string, any> = {
       hostel_id: targetHostelId,
-      room_id: isUUID(roomId) ? roomId : null,
-      room_number: String(roomNumber),
+      room_id: resolvedRoomId,
+      room_number: String(roomNumber).trim(),
       name: name.trim(),
       phone: phone.trim(),
       email: email.trim().toLowerCase(),
@@ -145,44 +158,14 @@ router.post('/', async (req: Request, res: Response): Promise<void> => {
 
     console.log(`✅ [Supabase DB] Check-in Tenant: ${tenant.name} -> Room ${tenant.room_number}`);
 
-    // Update room occupancy if roomId is valid and owned
-    if (isUUID(roomId)) {
-      const { data: room } = await supabase.from('rooms').select('occupied, capacity').eq('id', roomId).in('hostel_id', ownedHostelIds).single();
+    // Update room occupancy if room exists and is owned
+    if (resolvedRoomId) {
+      const { data: room } = await supabase.from('rooms').select('occupied, capacity').eq('id', resolvedRoomId).in('hostel_id', ownedHostelIds).single();
       if (room) {
-        const newOccupied = (room.occupied || 0) + 1;
+        const newOccupied = Math.min(room.capacity, (room.occupied || 0) + 1);
         const newStatus = newOccupied >= room.capacity ? 'occupied' : 'available';
-        await supabase.from('rooms').update({ occupied: newOccupied, status: newStatus }).eq('id', roomId);
+        await supabase.from('rooms').update({ occupied: newOccupied, status: newStatus }).eq('id', resolvedRoomId);
       }
-    }
-
-    // Auto-record advance payment if paid
-    if (advancePaid && Number(advanceAmount) > 0) {
-      await supabase.from('payments').insert({
-        hostel_id: targetHostelId,
-        tenant_id: tenant.id,
-        tenant_name: tenant.name,
-        room_number: tenant.room_number,
-        amount: Number(advanceAmount),
-        method: 'UPI',
-        type: 'Advance',
-        notes: 'Security Deposit advance paid during check-in',
-        date: new Date().toISOString().split('T')[0],
-      });
-    }
-
-    // Auto-record rent payment if marked paid
-    if (paid && Number(rentAmount) > 0) {
-      await supabase.from('payments').insert({
-        hostel_id: targetHostelId,
-        tenant_id: tenant.id,
-        tenant_name: tenant.name,
-        room_number: tenant.room_number,
-        amount: Number(rentAmount),
-        method: 'UPI',
-        type: 'Rent',
-        notes: 'First month rent paid during check-in',
-        date: new Date().toISOString().split('T')[0],
-      });
     }
 
     res.status(201).json({
@@ -196,6 +179,9 @@ router.post('/', async (req: Request, res: Response): Promise<void> => {
       checkIn: tenant.check_in,
       rentDue: tenant.rent_due,
       rentAmount: Number(tenant.rent_amount),
+      cycleStartDate: tenant.cycle_start_date,
+      cycleEndDate: tenant.cycle_end_date,
+      remindersSent: tenant.reminders_sent || 0,
       advanceAmount: Number(tenant.advance_amount || 0),
       advancePaid: Boolean(tenant.advance_paid),
       status: tenant.status,
@@ -255,11 +241,25 @@ router.put('/:id', async (req: Request, res: Response): Promise<void> => {
 
     if (error) throw error;
 
-    // If tenant vacated / left, decrease room bed occupancy
-    if (body.status === 'left' && tenant.room_id && isUUID(tenant.room_id)) {
-      const { data: room } = await supabase.from('rooms').select('occupied, capacity').eq('id', tenant.room_id).single();
-      if (room && room.occupied > 0) {
-        await supabase.from('rooms').update({ occupied: room.occupied - 1, status: 'available' }).eq('id', tenant.room_id);
+    // If tenant vacated / left, recalculate room bed occupancy
+    if (body.status === 'left') {
+      let targetRoomId = tenant.room_id && isUUID(tenant.room_id) ? tenant.room_id : null;
+      if (!targetRoomId && tenant.hostel_id && tenant.room_number) {
+        const { data: matchedRoom } = await supabase
+          .from('rooms')
+          .select('id')
+          .eq('hostel_id', tenant.hostel_id)
+          .eq('room_number', String(tenant.room_number))
+          .maybeSingle();
+        targetRoomId = matchedRoom?.id || null;
+      }
+      if (targetRoomId) {
+        const { data: room } = await supabase.from('rooms').select('occupied, capacity, status').eq('id', targetRoomId).single();
+        if (room && room.occupied > 0) {
+          const newOccupied = Math.max(0, room.occupied - 1);
+          const newStatus = room.status === 'maintenance' ? 'maintenance' : newOccupied >= room.capacity ? 'occupied' : 'available';
+          await supabase.from('rooms').update({ occupied: newOccupied, status: newStatus }).eq('id', targetRoomId);
+        }
       }
     }
 
@@ -287,11 +287,31 @@ router.delete('/:id', async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
-    const { data: tenant } = await supabase.from('tenants').select('room_id').eq('id', id).in('hostel_id', ownedHostelIds).single();
-    if (tenant?.room_id && isUUID(tenant.room_id)) {
-      const { data: room } = await supabase.from('rooms').select('occupied').eq('id', tenant.room_id).single();
-      if (room && room.occupied > 0) {
-        await supabase.from('rooms').update({ occupied: room.occupied - 1, status: 'available' }).eq('id', tenant.room_id);
+    const { data: tenant } = await supabase
+      .from('tenants')
+      .select('room_id, hostel_id, room_number, status')
+      .eq('id', id)
+      .in('hostel_id', ownedHostelIds)
+      .single();
+
+    if (tenant && tenant.status !== 'left') {
+      let targetRoomId = tenant.room_id && isUUID(tenant.room_id) ? tenant.room_id : null;
+      if (!targetRoomId && tenant.hostel_id && tenant.room_number) {
+        const { data: matchedRoom } = await supabase
+          .from('rooms')
+          .select('id')
+          .eq('hostel_id', tenant.hostel_id)
+          .eq('room_number', String(tenant.room_number))
+          .maybeSingle();
+        targetRoomId = matchedRoom?.id || null;
+      }
+      if (targetRoomId) {
+        const { data: room } = await supabase.from('rooms').select('occupied, capacity, status').eq('id', targetRoomId).single();
+        if (room && room.occupied > 0) {
+          const newOccupied = Math.max(0, room.occupied - 1);
+          const newStatus = room.status === 'maintenance' ? 'maintenance' : newOccupied >= room.capacity ? 'occupied' : 'available';
+          await supabase.from('rooms').update({ occupied: newOccupied, status: newStatus }).eq('id', targetRoomId);
+        }
       }
     }
 

@@ -4,6 +4,7 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import { Toaster } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { useHostel } from "@/lib/hostelContext";
+import { getTenantCycleInfo } from "@/lib/rentCycle";
 import { HostelSwitcher } from "./HostelSwitcher";
 import { BrandLogo } from "@/components/brand/BrandLogo";
 import { SplashScreen } from "@/components/brand/SplashScreen";
@@ -46,7 +47,12 @@ export function AppShell() {
   const path = useRouterState({ select: (s) => s.location.pathname });
   const isRouterPending = useRouterState({ select: (s) => s.status === "pending" });
   const { isAuthenticated, user, logout } = useAuth();
-  const { isFetching, isSwitchingHostel } = useHostel();
+  const { isFetching, isSwitchingHostel, tenants } = useHostel();
+  const pendingDuesCount = tenants.filter((t) => {
+    if (t.status !== "active") return false;
+    const cycle = getTenantCycleInfo(t);
+    return !cycle.isCurrentCyclePaid || cycle.isNextCycleDue;
+  }).length;
   const navigate = useNavigate();
   const { isTransitioning: isPageTransitioning, triggerTransition: triggerPageTransition } = useSectionTransition(200);
   const prevPathRef = useRef<string>(path);
@@ -227,7 +233,9 @@ export function AppShell() {
             <div className="flex items-center gap-2 shrink-0">
               <Link to="/notifications" className="relative p-2 rounded-lg hover:bg-muted text-foreground transition-colors" aria-label="Notifications">
                 <Bell size={18} />
-                <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-destructive" />
+                {pendingDuesCount > 0 && (
+                  <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-destructive" />
+                )}
               </Link>
               <button onClick={toggle} className="p-2 rounded-lg hover:bg-muted text-foreground transition-colors" aria-label="Toggle theme">
                 {dark ? <Sun size={18} /> : <Moon size={18} />}

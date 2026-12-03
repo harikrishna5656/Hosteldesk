@@ -35,6 +35,10 @@ export function AddHostelDialog({ open, onClose }: AddHostelDialogProps) {
       toast.error("Please fill in Hostel Name, Code, and City");
       return;
     }
+    if (contactPhone && !/^\d{10}$/.test(contactPhone)) {
+      toast.error("Contact phone must be a 10-digit number");
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -44,7 +48,7 @@ export function AddHostelDialog({ open, onClose }: AddHostelDialogProps) {
         type,
         city: city.trim(),
         address: address.trim() || `${city.trim()} Main Road`,
-        contactPhone: contactPhone.trim() || "+91 98000 00000",
+        contactPhone: contactPhone.trim() || undefined,
       });
 
       toast.success(`Branch "${name}" created and set as active`);
@@ -155,14 +159,16 @@ export function AddHostelDialog({ open, onClose }: AddHostelDialogProps) {
 
               <div>
                 <label className="block text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1">
-                  Contact Phone
+                  Contact Phone (10 digits)
                 </label>
                 <input
                   type="tel"
-                  placeholder="+91 98..."
+                  inputMode="numeric"
+                  maxLength={10}
+                  placeholder="9876543210"
                   value={contactPhone}
-                  onChange={(e) => setContactPhone(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-border bg-background text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-[#0B0B0B] focus:border-[#0B0B0B] dark:focus:ring-[#EEFF2E]"
+                  onChange={(e) => setContactPhone(e.target.value.replace(/\D/g, "").slice(0, 10))}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-border bg-background text-sm text-foreground font-mono placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-[#0B0B0B] focus:border-[#0B0B0B] dark:focus:ring-[#EEFF2E]"
                 />
               </div>
             </div>
