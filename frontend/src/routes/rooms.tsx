@@ -1,21 +1,23 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { lazy, Suspense, useMemo, useState, useEffect } from "react";
 import { createPortal } from "react-dom";
-import { Plus, Pencil, Trash2, BedDouble, X, Check, Calendar as CalendarIcon, Building2, AlertCircle, Loader2 } from "lucide-react";
+import { Plus, Pencil, Trash2, BedDouble, X, Check, Calendar as CalendarIcon, Building2, AlertCircle, Loader2, Layers } from "lucide-react";
 import { toast } from "sonner";
 import { SectionHeader } from "@/components/ui-kit/SectionHeader";
 import {
   CalendarSkeleton,
+  ModalSkeleton,
   RoomCardSkeleton,
   RoomsGridSkeleton,
   RoomsSkeleton,
 } from "@/components/ui-kit/PageSkeletons";
 import { useSectionTransition } from "@/hooks/use-section-transition";
-import { type Room, formatINR } from "@/lib/mockData";
+import { type Room, formatINR, formatSharingLabel, sharingCountToType } from "@/lib/mockData";
 import { useHostel } from "@/lib/hostelContext";
 import { AddHostelDialog } from "@/components/dialogs/AddHostelDialog";
 
 const RoomsCalendarView = lazy(() => import("@/components/rooms/RoomsCalendarView"));
+const BulkRoomModal = lazy(() => import("@/components/rooms/BulkRoomModal"));
 
 export const Route = createFileRoute("/rooms")({
   head: () => ({ meta: [{ title: "Rooms — HostelDesk" }, { name: "description", content: "Manage rooms, beds and availability." }] }),
@@ -43,6 +45,7 @@ function RoomsPage() {
   const [view, setView] = useState<"grid" | "calendar">("grid");
   const [editing, setEditing] = useState<Room | null>(null);
   const [open, setOpen] = useState(false);
+  const [showBulkAdd, setShowBulkAdd] = useState(false);
   const [showAddHostel, setShowAddHostel] = useState(false);
   const { isTransitioning: isSectionTransitioning, triggerTransition: triggerSectionTransition } = useSectionTransition(180);
 
@@ -132,12 +135,20 @@ function RoomsPage() {
         title="Room management"
         subtitle={`${rooms.length} rooms across ${new Set(rooms.map(r => r.floor)).size} floors (${isPortfolioView ? "All Hostels" : activeHostel?.name ?? "Selected Hostel"})`}
         action={
-          <button
-            onClick={() => { setEditing(null); setOpen(true); }}
-            className="inline-flex items-center gap-2 rounded-xl bg-[#EEFF2E] text-[#0B0B0B] font-semibold px-4 py-2.5 text-sm shadow-sm hover:brightness-95 active:scale-[0.98] transition-all"
-          >
-            <Plus size={16} /> Add room
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={() => setShowBulkAdd(true)}
+              className="inline-flex items-center gap-2 rounded-xl border border-border bg-card px-4 py-2.5 text-sm font-semibold text-foreground shadow-sm hover:bg-muted active:scale-[0.98] transition-all"
+            >
+              <Layers size={16} /> Bulk Add
+            </button>
+            <button
+              onClick={() => { setEditing(null); setOpen(true); }}
+              className="inline-flex items-center gap-2 rounded-xl bg-[#EEFF2E] text-[#0B0B0B] font-semibold px-4 py-2.5 text-sm shadow-sm hover:brightness-95 active:scale-[0.98] transition-all"
+            >
+              <Plus size={16} /> Add room
+            </button>
+          </div>
         }
       />
 
@@ -267,7 +278,7 @@ function RoomsPage() {
           <RoomsGridSkeleton count={6} />
         )
       ) : view === "grid" ? (
-        filtered.length === 0 && !loadingStates.addRoom ? (
+        filtered.length === 0 && !loadingStates.addRoom && !loadingStates.addRoomsBulk ? (
           <div className="rounded-2xl bg-card border border-border p-12 text-center text-muted-foreground">
             <BedDouble className="mx-auto mb-3 opacity-40" size={36} />
             <p className="text-sm font-semibold text-foreground">No rooms found</p>
@@ -308,7 +319,7 @@ function RoomsPage() {
                         />
                       );
                     })}
-                    {loadingStates.addRoom && <RoomCardSkeleton />}
+                    {(loadingStates.addRoom || loadingStates.addRoomsBulk) && <RoomCardSkeleton />}
                   </div>
                 </div>
               );
@@ -329,7 +340,7 @@ function RoomsPage() {
                 />
               );
             })}
-            {loadingStates.addRoom && <RoomCardSkeleton />}
+            {(loadingStates.addRoom || loadingStates.addRoomsBulk) && <RoomCardSkeleton />}
           </div>
         )
       ) : (
@@ -339,6 +350,11 @@ function RoomsPage() {
       )}
 
       {open && <RoomFormModal room={editing} onClose={() => { setOpen(false); setEditing(null); }} onSave={save} />}
+      {showBulkAdd && (
+        <Suspense fallback={<ModalSkeleton />}>
+          <BulkRoomModal onClose={() => setShowBulkAdd(false)} />
+        </Suspense>
+      )}
     </div>
   );
 }
@@ -396,7 +412,7 @@ function RoomCard({
             <span className="text-[11px] font-semibold text-muted-foreground">Floor {room.floor}</span>
           </div>
           <p className="text-xs text-muted-foreground mt-0.5">
-            {room.type} sharing • {availableBeds > 0 ? `${availableBeds} bed(s) available` : "Full occupancy"}
+            {formatSharingLabel(room.type, room.capacity)} • {availableBeds > 0 ? `${availableBeds} bed(s) available` : "Full occupancy"}
           </p>
         </div>
 
@@ -498,6 +514,7 @@ function RoomFormModal({ room, onClose, onSave }: { room: Room | null; onClose: 
     const isFull = form.occupied >= newCap;
     setForm((prev) => ({
       ...prev,
+      type: sharingCountToType(newCap),
       capacity: newCap,
       status: prev.status === "maintenance" ? "maintenance" : isFull ? "occupied" : "available",
     }));
@@ -606,14 +623,24 @@ function RoomFormModal({ room, onClose, onSave }: { room: Room | null; onClose: 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <Field label="Room Sharing Type">
                 <select
-                  value={form.type}
-                  onChange={(e) => handleTypeChange(e.target.value as Room["type"])}
+                  value={form.capacity >= 4 ? `Sharing-${Math.min(6, form.capacity)}` : form.type}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val.startsWith("Sharing-")) {
+                      const beds = Number(val.split("-")[1]) || 4;
+                      handleCapacityChange(beds);
+                    } else {
+                      handleTypeChange(val as Room["type"]);
+                    }
+                  }}
                   className={inputCls}
                 >
-                  <option value="Single">Single Sharing (1 Bed)</option>
-                  <option value="Double">Double Sharing (2 Beds)</option>
-                  <option value="Triple">Triple Sharing (3 Beds)</option>
-                  <option value="Sharing">Multi-Bed Dormitory</option>
+                  <option value="Single">1-Sharing (Single • 1 Bed)</option>
+                  <option value="Double">2-Sharing (Double • 2 Beds)</option>
+                  <option value="Triple">3-Sharing (Triple • 3 Beds)</option>
+                  <option value="Sharing-4">4-Sharing (4 Beds)</option>
+                  <option value="Sharing-5">5-Sharing (5 Beds)</option>
+                  <option value="Sharing-6">6-Sharing / Dorm (6+ Beds)</option>
                 </select>
               </Field>
               <Field label="Bed Capacity (Total)">

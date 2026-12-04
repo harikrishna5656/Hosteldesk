@@ -26,5 +26,33 @@
     "email": "anil@gmail.com",
     "passwordHash": "07d49d09eb1f91986949c0f23d7dba2032f451a947914843265668d206d4153d",
     "createdAt": "2026-11-23T13:11:21.016427+00:00"
+  },
+  {
+    "id": "2978d4ec-011c-4ca7-9a9d-af0969c12c24",
+    "name": "Reg Owner A",
+    "email": "reg_a_1796309614993@example.com",
+    "passwordHash": "27d5d012cdad0e3261b55b87471c5109e749af7c37a526e8688076973ff9bb5c",
+    "createdAt": "2026-12-03T14:53:38.16648+00:00"
+  },
+  {
+    "id": "b35a4b58-8c26-47cf-9441-ab53de868931",
+    "name": "Reg Owner B",
+    "email": "reg_b_1796309614993@example.com",
+    "passwordHash": "27d5d012cdad0e3261b55b87471c5109e749af7c37a526e8688076973ff9bb5c",
+    "createdAt": "2026-12-03T14:53:40.884+00:00"
+  },
+  {
+    "id": "9ec58523-87f6-4724-ad82-6d1f98da2b64",
+    "name": "Reg Owner A",
+    "email": "reg_a_1796309970334@example.com",
+    "passwordHash": "27d5d012cdad0e3261b55b87471c5109e749af7c37a526e8688076973ff9bb5c",
+    "createdAt": "2026-12-03T14:59:34.363836+00:00"
+  },
+  {
+    "id": "be7dde27-00b9-4c5f-b4d5-2c156804d242",
+    "name": "Reg Owner B",
+    "email": "reg_b_1796309970334@example.com",
+    "passwordHash": "27d5d012cdad0e3261b55b87471c5109e749af7c37a526e8688076973ff9bb5c",
+    "createdAt": "2026-12-03T14:59:37.210903+00:00"
   }
 ]

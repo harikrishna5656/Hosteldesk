@@ -314,6 +314,37 @@ function Dashboard() {
                           <span className="text-muted-foreground">Active Tenants</span>
                           <span className="font-semibold text-foreground">{branchTenants.length}</span>
                         </div>
+                        {(h.fssaiRegistrationNumber || h.hostelRegistrationNumber || h.gstNumber || h.fireNocNumber) && (
+                          <div className="pt-2 mt-2 border-t border-dashed border-border space-y-1 text-[11px]">
+                            {h.hostelRegistrationNumber && (
+                              <div className="flex justify-between gap-2">
+                                <span className="text-muted-foreground">Reg No:</span>
+                                <span className="font-mono font-medium text-foreground truncate">{h.hostelRegistrationNumber}</span>
+                              </div>
+                            )}
+                            {h.fssaiRegistrationNumber && (
+                              <div className="flex justify-between gap-2">
+                                <span className="text-muted-foreground">FSSAI:</span>
+                                <span className="font-mono font-medium text-foreground truncate">
+                                  {h.fssaiRegistrationNumber}
+                                  {h.fssaiValidUpto ? ` (exp ${new Date(h.fssaiValidUpto).toLocaleDateString("en-IN", { month: "short", year: "numeric" })})` : ""}
+                                </span>
+                              </div>
+                            )}
+                            {h.gstNumber && (
+                              <div className="flex justify-between gap-2">
+                                <span className="text-muted-foreground">GST:</span>
+                                <span className="font-mono font-medium text-foreground truncate">{h.gstNumber}</span>
+                              </div>
+                            )}
+                            {h.fireNocNumber && (
+                              <div className="flex justify-between gap-2">
+                                <span className="text-muted-foreground">Fire NOC:</span>
+                                <span className="font-mono font-medium text-foreground truncate">{h.fireNocNumber}</span>
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </div>
                     </div>
 

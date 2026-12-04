@@ -1,6 +1,6 @@
+import 'dotenv/config';
 import express, { Express, Request, Response, NextFunction } from 'express';
 import cors from 'cors';
-import dotenv from 'dotenv';
 import authRoutes from './routes/auth.js';
 import emailRoutes from './routes/email.js';
 import hostelRoutes from './routes/hostels.js';
@@ -8,9 +8,9 @@ import roomRoutes from './routes/rooms.js';
 import tenantRoutes from './routes/tenants.js';
 import paymentRoutes from './routes/payments.js';
 import expenseRoutes from './routes/expenses.js';
+import healthRoutes from './routes/health.js';
 import { errorHandler } from './middleware/errorHandler.js';
-
-dotenv.config();
+import { startKeepAliveScheduler } from './services/keepAlive.js';
 
 const app: Express = express();
 const PORT = process.env.PORT || 3001;
@@ -53,16 +53,9 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   next();
 });
 
-// Health Check
-app.get('/api/health', (_req: Request, res: Response) => {
-  res.json({
-    status: 'ok',
-    service: 'HostelPMS Backend API',
-    database: 'Supabase PostgreSQL',
-    uptime: process.uptime(),
-    timestamp: new Date().toISOString(),
-  });
-});
+// Health Check & Keep-Alive Routes
+app.use('/api/health', healthRoutes);
+app.use('/healthz', healthRoutes);
 
 // Domain Routes
 app.use('/api/auth', authRoutes);
@@ -94,7 +87,10 @@ const server = app.listen(PORT, () => {
   console.log(`   - GET/POST /api/tenants      (Supabase 'tenants' table)`);
   console.log(`   - GET/POST /api/payments     (Supabase 'payments' table)`);
   console.log(`   - GET/POST /api/expenses     (Supabase 'expenses' table)`);
+  console.log(`   - GET /api/health            (Health & DB check)`);
+  console.log(`   - GET /api/health/ping       (5-minute keep-alive ping)`);
   console.log(`======================================================\n`);
+  startKeepAliveScheduler();
 });
 
 server.on('error', (err: NodeJS.ErrnoException) => {

@@ -1,0 +1,19 @@
+name: Keep Render Backend Alive
+
+on:
+  schedule:
+    # Ping every 5 minutes to keep the Render backend & Supabase DB warm
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping-health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Ping HostelPMS Health Check API
+        run: |
+          URL="${{ vars.BACKEND_HEALTH_URL || 'https://hosteldesk-x1f4.onrender.com/api/health/ping' }}"
+          echo "Pinging $URL ..."
+          curl -fsS --retry 3 --retry-delay 5 --max-time 30 "$URL"
+          echo ""

@@ -62,6 +62,7 @@ function TenantsPage() {
     tenants,
     allRooms,
     addTenant,
+    resendCheckinWelcome,
     updateTenant,
     deleteTenant,
     addPayment,
@@ -196,7 +197,7 @@ function TenantsPage() {
       rentMethod?: Payment["method"];
     }
   ) => {
-    await addTenant(t);
+    await addTenant(t, options);
 
     const today = new Date().toISOString().slice(0, 10);
 
@@ -229,9 +230,22 @@ function TenantsPage() {
     }
 
     toast.success(`${t.name} checked in to Room ${t.roomNumber}`, {
-      description: `Monthly Rent: ${formatINR(t.rentAmount)} • Advance Deposit: ${formatINR(t.advanceAmount || 0)}`,
+      description: `Monthly Rent: ${formatINR(t.rentAmount)} • Advance Deposit: ${formatINR(t.advanceAmount || 0)} • Welcome email sent to ${t.email}`,
     });
     setShowCheckIn(false);
+  };
+
+  const handleResendWelcome = async (t: Tenant) => {
+    try {
+      await resendCheckinWelcome(t.id);
+      toast.success(`Welcome email sent to ${t.email}`, {
+        description: `Room ${t.roomNumber} check-in pass & payment summary delivered`,
+      });
+    } catch (err: any) {
+      toast.error("Failed to send welcome email", {
+        description: err?.message || "Please verify the email address or Gmail settings",
+      });
+    }
   };
 
   // Collect Next Month / Current Due Rent
@@ -511,6 +525,7 @@ function TenantsPage() {
           onClose={() => setActive(null)}
           onCheckOut={() => setCheckingOutTenant(active)}
           onRemind={() => sendReminder(active)}
+          onResendWelcome={() => handleResendWelcome(active)}
           onCollectRent={() => setCollectingRentTenant(active)}
           onDelete={() => handleDeleteTenant(active)}
         />
@@ -722,6 +737,7 @@ function TenantDrawer({
   onClose,
   onCheckOut,
   onRemind,
+  onResendWelcome,
   onCollectRent,
   onDelete,
 }: {
@@ -730,10 +746,22 @@ function TenantDrawer({
   onClose: () => void;
   onCheckOut: () => void;
   onRemind: () => void;
+  onResendWelcome: () => Promise<void> | void;
   onCollectRent: () => void;
   onDelete: () => void;
 }) {
   const cycle = getTenantCycleInfo(tenant);
+  const [resendingWelcome, setResendingWelcome] = useState(false);
+
+  const handleResendClick = async () => {
+    if (resendingWelcome) return;
+    setResendingWelcome(true);
+    try {
+      await onResendWelcome();
+    } finally {
+      setResendingWelcome(false);
+    }
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-sm animate-in fade-in duration-150" onClick={onClose}>
@@ -818,6 +846,22 @@ function TenantDrawer({
                   <IndianRupee size={14} /> Collect Rent
                 </button>
               </div>
+
+              <button
+                onClick={handleResendClick}
+                disabled={resendingWelcome}
+                className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-border py-2.5 text-xs font-semibold hover:bg-muted transition-colors text-foreground disabled:opacity-50"
+              >
+                {resendingWelcome ? (
+                  <>
+                    <Loader2 size={14} className="animate-spin" /> Sending Welcome Email…
+                  </>
+                ) : (
+                  <>
+                    <Mail size={14} /> Resend Check-in Welcome Email
+                  </>
+                )}
+              </button>
 
               <button
                 onClick={onCheckOut}
@@ -914,8 +958,12 @@ function CheckInModal({
   const [aadhaarFile, setAadhaarFile] = useState<{ name: string; size: number; preview?: string } | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
-  const set = (k: keyof typeof form, v: any) => setForm((p) => ({ ...p, [k]: v }));
+  const set = (k: keyof typeof form, v: any) => {
+    setSubmitError(null);
+    setForm((p) => ({ ...p, [k]: v }));
+  };
 
   const handleHostelChange = (newHostelId: string) => {
     setSelectedHostelId(newHostelId);
@@ -1014,6 +1062,7 @@ function CheckInModal({
       return;
     }
 
+    setSubmitError(null);
     setSubmitting(true);
     try {
       const startStr = checkInStart.toISOString().slice(0, 10);
@@ -1044,6 +1093,10 @@ function CheckInModal({
         collectRent: form.collectRentNow,
         rentMethod: form.rentMethod,
       });
+    } catch (err: any) {
+      const msg = err?.message || "Check-in blocked: failed to deliver welcome email.";
+      setSubmitError(msg);
+      toast.error("Check-in failed", { description: msg });
     } finally {
       setSubmitting(false);
     }
@@ -1077,6 +1130,15 @@ function CheckInModal({
 
         <form onSubmit={submit} className="flex flex-col flex-1 min-h-0 overflow-hidden">
           <div className="p-6 space-y-4 overflow-y-auto flex-1">
+            {submitError && (
+              <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3.5 flex items-start gap-2.5 text-xs text-red-700 dark:text-red-300">
+                <AlertCircle size={16} className="shrink-0 mt-0.5 text-red-600 dark:text-red-400" />
+                <div>
+                  <p className="font-semibold">Check-in blocked</p>
+                  <p className="mt-0.5 leading-relaxed">{submitError}</p>
+                </div>
+              </div>
+            )}
             {isPortfolioView && hostels.length > 1 && (
               <Field label="Hostel Branch *">
                 <select
@@ -1129,9 +1191,10 @@ function CheckInModal({
                   </option>
                   {availableRooms.map((r) => {
                     const freeBeds = r.capacity - r.occupied;
+                    const sharingLabel = r.capacity >= 4 ? `${r.capacity}-Sharing` : `${r.type} Sharing`;
                     return (
                       <option key={r.id} value={r.number}>
-                        Room {r.number} (Floor {r.floor} • {r.type} Sharing • {freeBeds} of {r.capacity} beds available) — {formatINR(r.rent)}/mo
+                        Room {r.number} (Floor {r.floor} • {sharingLabel} • {freeBeds} of {r.capacity} beds available) — {formatINR(r.rent)}/mo
                       </option>
                     );
                   })}
@@ -1146,7 +1209,7 @@ function CheckInModal({
                       Room {selectedRoom.number} Assigned
                     </p>
                     <p className="text-[11px] text-muted-foreground">
-                      Floor {selectedRoom.floor} • {selectedRoom.type} Sharing • {selectedRoom.capacity - selectedRoom.occupied} of {selectedRoom.capacity} beds vacant
+                      Floor {selectedRoom.floor} • {selectedRoom.capacity >= 4 ? `${selectedRoom.capacity}-Sharing` : `${selectedRoom.type} Sharing`} • {selectedRoom.capacity - selectedRoom.occupied} of {selectedRoom.capacity} beds vacant
                     </p>
                   </div>
                   <div className="text-right">
@@ -1407,7 +1470,7 @@ function CheckInModal({
             >
               {submitting ? (
                 <>
-                  <Loader2 size={16} className="animate-spin" /> Processing Check-in…
+                  <Loader2 size={16} className="animate-spin" /> Checking in &amp; sending email…
                 </>
               ) : (
                 <>

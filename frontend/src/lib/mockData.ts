@@ -9,6 +9,11 @@ export type Hostel = {
   totalBeds?: number;
   occupiedBeds?: number;
   contactPhone?: string;
+  hostelRegistrationNumber?: string;
+  fssaiRegistrationNumber?: string;
+  fssaiValidUpto?: string;
+  gstNumber?: string;
+  fireNocNumber?: string;
 };
 
 export type Room = {
@@ -85,3 +90,15 @@ export const monthlyRevenue: { month: string; revenue: number; expenses: number 
 
 export const formatINR = (n: number) =>
   new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(n);
+
+export function sharingCountToType(beds: number): Room["type"] {
+  if (beds === 1) return "Single";
+  if (beds === 2) return "Double";
+  if (beds === 3) return "Triple";
+  return "Sharing";
+}
+
+export function formatSharingLabel(type: Room["type"], capacity: number): string {
+  if (capacity >= 4) return `${capacity}-Sharing`;
+  return `${type} Sharing`;
+}

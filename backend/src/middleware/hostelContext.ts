@@ -46,6 +46,11 @@ export function hostelContextMiddleware(options: { required?: boolean } = { requ
             pincode: '560001',
             contact_phone: '+91 98765 43210',
             contact_email: 'contact@hostel.com',
+            hostel_registration_number: '',
+            fssai_registration_number: 'DEMO-FSSAI',
+            fssai_valid_upto: null,
+            gst_number: '',
+            fire_noc_number: '',
             created_at: new Date().toISOString(),
           };
           return next();

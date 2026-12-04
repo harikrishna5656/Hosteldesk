@@ -38,6 +38,11 @@ CREATE TABLE IF NOT EXISTS public.hostels (
     pincode VARCHAR(20) NOT NULL DEFAULT '',
     contact_phone VARCHAR(50) NOT NULL DEFAULT '',
     contact_email VARCHAR(255) NOT NULL DEFAULT '',
+    hostel_registration_number VARCHAR(100) NOT NULL DEFAULT '',
+    fssai_registration_number VARCHAR(100) NOT NULL DEFAULT '',
+    fssai_valid_upto DATE,
+    gst_number VARCHAR(50) NOT NULL DEFAULT '',
+    fire_noc_number VARCHAR(100) NOT NULL DEFAULT '',
     monthly_target_revenue NUMERIC(12, 2) DEFAULT 0,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()

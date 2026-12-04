@@ -13,6 +13,7 @@ import { API_URL } from "./apiConfig";
 export interface LoadingStates {
   addHostel: boolean;
   addRoom: boolean;
+  addRoomsBulk: boolean;
   updateRoom: boolean;
   deleteRoom: boolean;
   addTenant: boolean;
@@ -48,11 +49,24 @@ interface HostelContextType {
 
   // Mutations
   addRoom: (room: Omit<Room, "id" | "hostelId"> & { hostelId?: string }) => Promise<void>;
+  addRoomsBulk: (
+    rooms: Array<Omit<Room, "id" | "hostelId" | "occupied"> & { hostelId?: string }>,
+    options?: { skipDuplicates?: boolean }
+  ) => Promise<{ createdCount: number; skippedNumbers: string[] }>;
   updateRoom: (room: Room) => Promise<void>;
   deleteRoom: (id: string) => { success: boolean; error?: string };
   canDeleteRoom: (roomId: string) => { allowed: boolean; reason?: string; activeCount: number };
 
-  addTenant: (tenant: Omit<Tenant, "id" | "hostelId"> & { hostelId?: string }) => Promise<void>;
+  addTenant: (
+    tenant: Omit<Tenant, "id" | "hostelId"> & { hostelId?: string },
+    checkInMeta?: {
+      collectAdvance?: boolean;
+      advanceMethod?: string;
+      collectRent?: boolean;
+      rentMethod?: string;
+    }
+  ) => Promise<void>;
+  resendCheckinWelcome: (tenantId: string) => Promise<void>;
   updateTenant: (tenant: Tenant) => Promise<void>;
   deleteTenant: (id: string) => void;
 
@@ -120,6 +134,7 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
   const [loadingStates, setLoadingStates] = useState<LoadingStates>({
     addHostel: false,
     addRoom: false,
+    addRoomsBulk: false,
     updateRoom: false,
     deleteRoom: false,
     addTenant: false,
@@ -183,7 +198,7 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
     } catch {}
   }, [user?.id, isAuthenticated, hostels, activeHostelId, roomsList, tenantsList, paymentsList, expensesList]);
 
-  // LIVE DATABASE FETCH FUNCTION (Strictly scoped with JWT Authorization)
+  // LIVE DATABASE FETCH FUNCTION (Strictly scoped with JWT Authorization + cold-start retry)
   const refreshData = useCallback(async () => {
     if (!API_URL || !isAuthenticated || !user?.token) {
       setIsInitialLoading(false);
@@ -191,18 +206,19 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    setIsFetching(true);
-    try {
+    const fetchAllCollections = async () => {
       const headers = { Authorization: `Bearer ${user.token}` };
-
-      const [hRes, rRes, tRes, pRes, eRes] = await Promise.all([
+      return Promise.all([
         fetch(`${API_URL}/api/hostels`, { headers }),
         fetch(`${API_URL}/api/rooms`, { headers }),
         fetch(`${API_URL}/api/tenants`, { headers }),
         fetch(`${API_URL}/api/payments`, { headers }),
         fetch(`${API_URL}/api/expenses`, { headers }),
       ]);
+    };
 
+    const applyFetchedResponses = async (responses: Response[]) => {
+      const [hRes, rRes, tRes, pRes, eRes] = responses;
       if (hRes.ok) {
         const hData = await hRes.json();
         if (Array.isArray(hData)) setHostels(hData);
@@ -223,16 +239,41 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
         const eData = await eRes.json();
         if (Array.isArray(eData)) setExpensesList(eData);
       }
+    };
+
+    const isTransientGatewayError = (responses: Response[]) =>
+      responses.some((r) => r.status === 502 || r.status === 503 || r.status === 504);
+
+    setIsFetching(true);
+    try {
+      let responses = await fetchAllCollections();
+
+      if (isTransientGatewayError(responses)) {
+        // Wake backend via health endpoint and retry once cleanly
+        await fetch(`${API_URL}/api/health/ping`).catch(() => null);
+        await new Promise((r) => setTimeout(r, 1500));
+        responses = await fetchAllCollections();
+      }
+
+      await applyFetchedResponses(responses);
     } catch (err) {
-      console.warn("[HostelContext] Live API sync offline/unreachable:", err);
+      // One automatic health-warm + retry on network failure (e.g. cold start)
+      try {
+        await fetch(`${API_URL}/api/health/ping`).catch(() => null);
+        await new Promise((r) => setTimeout(r, 1500));
+        const retryResponses = await fetchAllCollections();
+        await applyFetchedResponses(retryResponses);
+      } catch (retryErr) {
+        console.warn("[HostelContext] Live API sync offline/unreachable:", retryErr ?? err);
+      }
     } finally {
       setIsFetching(false);
       setIsInitialLoading(false);
       setIsSwitchingHostel(false);
     }
-  }, [activeHostelId, isAuthenticated, user?.token]);
+  }, [isAuthenticated, user?.token]);
 
-  // Trigger live API fetch on mount and whenever active property or user switches
+  // Trigger live API fetch on mount and whenever user switches
   useEffect(() => {
     if (isAuthenticated && user?.token) {
       refreshData();
@@ -240,6 +281,19 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
       setIsInitialLoading(false);
     }
   }, [refreshData, isAuthenticated, user?.token]);
+
+  // Keep backend warm every 5 minutes while an active client session is open
+  useEffect(() => {
+    if (!API_URL || !isAuthenticated || typeof window === "undefined") return;
+
+    const pingBackend = () => {
+      if (document.visibilityState === "hidden") return;
+      fetch(`${API_URL}/api/health/ping`, { method: "GET" }).catch(() => null);
+    };
+
+    const intervalId = window.setInterval(pingBackend, 5 * 60 * 1000);
+    return () => window.clearInterval(intervalId);
+  }, [isAuthenticated]);
 
   // Fallback active property
   useEffect(() => {
@@ -324,6 +378,7 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
   const addHostel = useCallback(
     async (newHostelData: Omit<Hostel, "id">) => {
       setMutationLoading("addHostel", true);
+      const prevActiveId = activeHostelId;
       const newHostel: Hostel = {
         ...newHostelData,
         id: generateUUID(),
@@ -342,13 +397,18 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
             const saved = await res.json();
             setHostels((prev) => [...prev.filter((h) => h.id !== newHostel.id), saved]);
             setActiveHostelIdState(saved.id);
+          } else {
+            const errData = await res.json().catch(() => ({}));
+            setHostels((prev) => prev.filter((h) => h.id !== newHostel.id));
+            setActiveHostelIdState(prevActiveId);
+            throw new Error(errData.error || "Failed to create hostel branch");
           }
         }
-      } catch {} finally {
+      } finally {
         setMutationLoading("addHostel", false);
       }
     },
-    [getAuthHeaders, setMutationLoading]
+    [activeHostelId, getAuthHeaders, setMutationLoading]
   );
 
   const addRoom = useCallback(
@@ -380,6 +440,80 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
       }
     },
     [currentHostelId, hostels, getAuthHeaders, setMutationLoading]
+  );
+
+  const addRoomsBulk = useCallback(
+    async (
+      roomsData: Array<Omit<Room, "id" | "hostelId" | "occupied"> & { hostelId?: string }>,
+      options?: { skipDuplicates?: boolean }
+    ): Promise<{ createdCount: number; skippedNumbers: string[] }> => {
+      setMutationLoading("addRoomsBulk", true);
+      const targetHostelId = roomsData[0]?.hostelId || currentHostelId || hostels[0]?.id || "";
+      const skipDuplicates = options?.skipDuplicates ?? true;
+
+      try {
+        if (API_URL) {
+          const res = await fetch(`${API_URL}/api/rooms/bulk`, {
+            method: "POST",
+            headers: getAuthHeaders(),
+            body: JSON.stringify({
+              hostelId: targetHostelId,
+              rooms: roomsData.map((r) => ({ ...r, hostelId: r.hostelId || targetHostelId })),
+              skipDuplicates,
+            }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            throw new Error(data.error || "Failed to create rooms");
+          }
+          const created: Room[] = Array.isArray(data.created) ? data.created : [];
+          if (created.length > 0) {
+            setRoomsList((prev) => [...prev, ...created]);
+          }
+          return {
+            createdCount: created.length,
+            skippedNumbers: Array.isArray(data.skippedNumbers) ? data.skippedNumbers : [],
+          };
+        }
+
+        // Offline / local fallback
+        const existingKeys = new Set(
+          roomsList.map((r) => `${r.hostelId}:${String(r.number).trim().toLowerCase()}`)
+        );
+        const createdLocal: Room[] = [];
+        const skippedNumbers: string[] = [];
+
+        roomsData.forEach((item, idx) => {
+          const hId = item.hostelId || targetHostelId;
+          const num = String(item.number).trim();
+          const key = `${hId}:${num.toLowerCase()}`;
+          if (existingKeys.has(key)) {
+            skippedNumbers.push(num);
+            return;
+          }
+          existingKeys.add(key);
+          createdLocal.push({
+            ...item,
+            id: `r_${Date.now()}_${idx}`,
+            hostelId: hId,
+            occupied: 0,
+          });
+        });
+
+        if (!skipDuplicates && skippedNumbers.length > 0) {
+          throw new Error(`Rooms already exist: ${skippedNumbers.join(", ")}`);
+        }
+        if (createdLocal.length === 0) {
+          throw new Error(`All specified room numbers already exist (${skippedNumbers.join(", ")})`);
+        }
+
+        setRoomsList((prev) => [...prev, ...createdLocal]);
+        return { createdCount: createdLocal.length, skippedNumbers };
+      } finally {
+        setMutationLoading("addRoomsBulk", false);
+      }
+    },
+    [currentHostelId, hostels, roomsList, getAuthHeaders, setMutationLoading]
   );
 
   const updateRoom = useCallback(async (room: Room) => {
@@ -442,7 +576,15 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
   );
 
   const addTenant = useCallback(
-    async (tenantData: Omit<Tenant, "id" | "hostelId"> & { hostelId?: string }) => {
+    async (
+      tenantData: Omit<Tenant, "id" | "hostelId"> & { hostelId?: string },
+      checkInMeta?: {
+        collectAdvance?: boolean;
+        advanceMethod?: string;
+        collectRent?: boolean;
+        rentMethod?: string;
+      }
+    ) => {
       setMutationLoading("addTenant", true);
       const targetHostelId = tenantData.hostelId || currentHostelId || hostels[0]?.id || "";
       const tempId = "t_" + Date.now();
@@ -476,24 +618,84 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
         })
       );
 
-      // Live Backend / Supabase API Call
+      const rollbackOptimistic = () => {
+        setTenantsList((prev) => prev.filter((t) => t.id !== tempId));
+        setRoomsList((prev) =>
+          prev.map((r) => {
+            if (r.hostelId === targetHostelId && String(r.number) === String(newTenant.roomNumber)) {
+              const revertedOccupied = Math.max(0, r.occupied - 1);
+              const revertedStatus =
+                r.status === "maintenance"
+                  ? "maintenance"
+                  : revertedOccupied >= r.capacity
+                  ? "occupied"
+                  : "available";
+              return {
+                ...r,
+                occupied: revertedOccupied,
+                status: revertedStatus,
+              };
+            }
+            return r;
+          })
+        );
+      };
+
+      // Live Backend / Supabase API Call (strict welcome email enforcement)
       try {
-        if (API_URL) {
-          const res = await fetch(`${API_URL}/api/tenants`, {
-            method: "POST",
-            headers: getAuthHeaders(),
-            body: JSON.stringify({ ...tenantData, hostelId: targetHostelId }),
-          });
-          if (res.ok) {
-            const saved = await res.json();
-            setTenantsList((prev) => [saved, ...prev.filter((t) => t.id !== tempId)]);
-          }
+        if (!API_URL) {
+          throw new Error("Backend API is not connected; cannot send mandatory check-in welcome email.");
         }
-      } catch {} finally {
+        const res = await fetch(`${API_URL}/api/tenants`, {
+          method: "POST",
+          headers: getAuthHeaders(),
+          body: JSON.stringify({
+            ...tenantData,
+            hostelId: targetHostelId,
+            sendWelcomeEmail: true,
+            ...(checkInMeta || {}),
+          }),
+        });
+        if (!res.ok) {
+          let errMsg = "Failed to check in tenant and send welcome email.";
+          try {
+            const errData = await res.json();
+            if (errData?.error) errMsg = errData.error;
+          } catch {}
+          throw new Error(errMsg);
+        }
+        const saved = await res.json();
+        setTenantsList((prev) => [saved, ...prev.filter((t) => t.id !== tempId && t.id !== saved.id)]);
+      } catch (err) {
+        rollbackOptimistic();
+        throw err;
+      } finally {
         setMutationLoading("addTenant", false);
       }
     },
     [currentHostelId, hostels, getAuthHeaders, setMutationLoading]
+  );
+
+  const resendCheckinWelcome = useCallback(
+    async (tenantId: string) => {
+      if (!API_URL) {
+        throw new Error("Backend API is not connected.");
+      }
+      const res = await fetch(`${API_URL}/api/email/checkin-welcome`, {
+        method: "POST",
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ tenantId }),
+      });
+      if (!res.ok) {
+        let errMsg = "Failed to send check-in welcome email.";
+        try {
+          const errData = await res.json();
+          if (errData?.error) errMsg = errData.error;
+        } catch {}
+        throw new Error(errMsg);
+      }
+    },
+    [getAuthHeaders]
   );
 
   const updateTenant = useCallback(async (updatedTenant: Tenant) => {
@@ -661,10 +863,12 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
         expenses,
         allExpenses: expensesList,
         addRoom,
+        addRoomsBulk,
         updateRoom,
         deleteRoom,
         canDeleteRoom,
         addTenant,
+        resendCheckinWelcome,
         updateTenant,
         deleteTenant,
         addPayment,

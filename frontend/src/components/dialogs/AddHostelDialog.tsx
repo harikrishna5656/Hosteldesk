@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
-import { Building2, X, Plus, Loader2 } from "lucide-react";
+import { Building2, X, Plus, Loader2, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { useHostel } from "@/lib/hostelContext";
 
@@ -20,6 +20,11 @@ export function AddHostelDialog({ open, onClose }: AddHostelDialogProps) {
   const [city, setCity] = useState("");
   const [address, setAddress] = useState("");
   const [contactPhone, setContactPhone] = useState("");
+  const [hostelRegistrationNumber, setHostelRegistrationNumber] = useState("");
+  const [fssaiRegistrationNumber, setFssaiRegistrationNumber] = useState("");
+  const [fssaiValidUpto, setFssaiValidUpto] = useState("");
+  const [gstNumber, setGstNumber] = useState("");
+  const [fireNocNumber, setFireNocNumber] = useState("");
   const [mounted, setMounted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
@@ -33,6 +38,10 @@ export function AddHostelDialog({ open, onClose }: AddHostelDialogProps) {
     e.preventDefault();
     if (!name.trim() || !code.trim() || !city.trim()) {
       toast.error("Please fill in Hostel Name, Code, and City");
+      return;
+    }
+    if (!fssaiRegistrationNumber.trim()) {
+      toast.error("FSSAI Registration Number is required");
       return;
     }
     if (contactPhone && !/^\d{10}$/.test(contactPhone)) {
@@ -49,6 +58,11 @@ export function AddHostelDialog({ open, onClose }: AddHostelDialogProps) {
         city: city.trim(),
         address: address.trim() || `${city.trim()} Main Road`,
         contactPhone: contactPhone.trim() || undefined,
+        hostelRegistrationNumber: hostelRegistrationNumber.trim() || undefined,
+        fssaiRegistrationNumber: fssaiRegistrationNumber.trim(),
+        fssaiValidUpto: fssaiValidUpto || undefined,
+        gstNumber: gstNumber.trim().toUpperCase() || undefined,
+        fireNocNumber: fireNocNumber.trim().toUpperCase() || undefined,
       });
 
       toast.success(`Branch "${name}" created and set as active`);
@@ -57,7 +71,14 @@ export function AddHostelDialog({ open, onClose }: AddHostelDialogProps) {
       setCity("");
       setAddress("");
       setContactPhone("");
+      setHostelRegistrationNumber("");
+      setFssaiRegistrationNumber("");
+      setFssaiValidUpto("");
+      setGstNumber("");
+      setFireNocNumber("");
       onClose();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to create hostel branch");
     } finally {
       setSubmitting(false);
     }
@@ -184,6 +205,86 @@ export function AddHostelDialog({ open, onClose }: AddHostelDialogProps) {
                 onChange={(e) => setAddress(e.target.value)}
                 className="w-full px-3.5 py-2.5 rounded-xl border border-border bg-background text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-[#0B0B0B] focus:border-[#0B0B0B] dark:focus:ring-[#EEFF2E]"
               />
+            </div>
+
+            {/* Compliance & Registration Numbers */}
+            <div className="rounded-xl border border-border bg-muted/20 p-4 space-y-3.5">
+              <div className="flex items-center gap-2">
+                <ShieldCheck size={15} className="text-[#0B0B0B] dark:text-[#EEFF2E]" />
+                <h4 className="font-semibold text-xs text-foreground uppercase tracking-wider">
+                  Registrations & Compliance
+                </h4>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1">
+                  Hostel Registration Number
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. REG/TS/HYD/2026/001"
+                  value={hostelRegistrationNumber}
+                  onChange={(e) => setHostelRegistrationNumber(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-border bg-background text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-[#0B0B0B] focus:border-[#0B0B0B] dark:focus:ring-[#EEFF2E]"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1">
+                    FSSAI Registration Number *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. 13626011000123"
+                    value={fssaiRegistrationNumber}
+                    onChange={(e) => setFssaiRegistrationNumber(e.target.value.replace(/\s+/g, ""))}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-border bg-background text-sm text-foreground font-mono placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-[#0B0B0B] focus:border-[#0B0B0B] dark:focus:ring-[#EEFF2E]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1">
+                    FSSAI Valid Upto
+                  </label>
+                  <input
+                    type="date"
+                    value={fssaiValidUpto}
+                    onChange={(e) => setFssaiValidUpto(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-border bg-background text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-[#0B0B0B] focus:border-[#0B0B0B] dark:focus:ring-[#EEFF2E]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1">
+                    GST Number
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={15}
+                    placeholder="e.g. 36AABCU9603R1ZM"
+                    value={gstNumber}
+                    onChange={(e) => setGstNumber(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-border bg-background text-sm text-foreground font-mono uppercase placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-[#0B0B0B] focus:border-[#0B0B0B] dark:focus:ring-[#EEFF2E]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1">
+                    Fire NOC Number
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. NOC/FIRE/2026/45"
+                    value={fireNocNumber}
+                    onChange={(e) => setFireNocNumber(e.target.value.toUpperCase())}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-border bg-background text-sm text-foreground font-mono uppercase placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-[#0B0B0B] focus:border-[#0B0B0B] dark:focus:ring-[#EEFF2E]"
+                  />
+                </div>
+              </div>
             </div>
           </div>
 

@@ -3,6 +3,7 @@ import { supabase } from '../db/supabase.js';
 import { isUUID } from '../utils/uuid.js';
 import { authMiddleware } from '../middleware/auth.js';
 import { getUserHostelIds } from '../utils/hostelScope.js';
+import { buildCheckinWelcomePayload, sendCheckinWelcome } from '../services/email.js';
 
 const router = Router();
 
@@ -106,6 +107,11 @@ router.post('/', async (req: Request, res: Response): Promise<void> => {
       advancePaid,
       status,
       paid,
+      sendWelcomeEmail,
+      collectAdvance,
+      advanceMethod,
+      collectRent,
+      rentMethod,
     } = req.body;
 
     if (!name || !phone || !email || !roomNumber) {
@@ -118,15 +124,35 @@ router.post('/', async (req: Request, res: Response): Promise<void> => {
       : ownedHostelIds[0];
 
     let resolvedRoomId: string | null = isUUID(roomId) ? String(roomId) : null;
-    if (!resolvedRoomId) {
+    let resolvedRoomDetails: {
+      id: string;
+      type?: string;
+      capacity: number;
+      floor?: number;
+      occupied?: number;
+      status?: string;
+    } | null = null;
+
+    if (resolvedRoomId) {
+      const { data: roomById } = await supabase
+        .from('rooms')
+        .select('id, type, capacity, floor, occupied, status')
+        .eq('id', resolvedRoomId)
+        .in('hostel_id', ownedHostelIds)
+        .maybeSingle();
+      if (roomById) {
+        resolvedRoomDetails = roomById;
+      }
+    } else {
       const { data: matchedRoom } = await supabase
         .from('rooms')
-        .select('id')
+        .select('id, type, capacity, floor, occupied, status')
         .eq('hostel_id', targetHostelId)
         .eq('room_number', String(roomNumber).trim())
         .maybeSingle();
       if (matchedRoom?.id) {
         resolvedRoomId = matchedRoom.id;
+        resolvedRoomDetails = matchedRoom;
       }
     }
 
@@ -158,13 +184,60 @@ router.post('/', async (req: Request, res: Response): Promise<void> => {
 
     console.log(`✅ [Supabase DB] Check-in Tenant: ${tenant.name} -> Room ${tenant.room_number}`);
 
-    // Update room occupancy if room exists and is owned
-    if (resolvedRoomId) {
-      const { data: room } = await supabase.from('rooms').select('occupied, capacity').eq('id', resolvedRoomId).in('hostel_id', ownedHostelIds).single();
-      if (room) {
-        const newOccupied = Math.min(room.capacity, (room.occupied || 0) + 1);
-        const newStatus = newOccupied >= room.capacity ? 'occupied' : 'available';
-        await supabase.from('rooms').update({ occupied: newOccupied, status: newStatus }).eq('id', resolvedRoomId);
+    // Update room occupancy if room exists and is owned (keep previous values for strict rollback)
+    const previousOccupied = resolvedRoomDetails?.occupied ?? 0;
+    const previousRoomStatus = resolvedRoomDetails?.status ?? 'available';
+    if (resolvedRoomId && resolvedRoomDetails) {
+      const newOccupied = Math.min(resolvedRoomDetails.capacity, previousOccupied + 1);
+      const newStatus =
+        previousRoomStatus === 'maintenance'
+          ? 'maintenance'
+          : newOccupied >= resolvedRoomDetails.capacity
+          ? 'occupied'
+          : 'available';
+      await supabase.from('rooms').update({ occupied: newOccupied, status: newStatus }).eq('id', resolvedRoomId);
+    }
+
+    // Strict check-in welcome email dispatch with atomic rollback if delivery fails
+    let welcomeEmailSent = false;
+    if (sendWelcomeEmail !== false) {
+      try {
+        const { data: hostelRow, error: hostelErr } = await supabase
+          .from('hostels')
+          .select(
+            'name, type, address, city, state, pincode, contact_phone, contact_email, hostel_registration_number, fssai_registration_number, gst_number, fire_noc_number'
+          )
+          .eq('id', targetHostelId)
+          .single();
+
+        if (hostelErr || !hostelRow) {
+          throw new Error('Could not load hostel details for check-in welcome email.');
+        }
+
+        const emailPayload = buildCheckinWelcomePayload(tenant, hostelRow, resolvedRoomDetails, {
+          collectAdvance,
+          advanceMethod,
+          collectRent,
+          rentMethod,
+        });
+        await sendCheckinWelcome(emailPayload);
+        welcomeEmailSent = true;
+        console.log(`📧 [Email] Check-in welcome email sent to ${tenant.email}`);
+      } catch (emailErr: any) {
+        console.error('[Tenants POST welcome email error - rolling back]:', emailErr?.message || emailErr);
+
+        await supabase.from('tenants').delete().eq('id', tenant.id);
+        if (resolvedRoomId && resolvedRoomDetails) {
+          await supabase
+            .from('rooms')
+            .update({ occupied: previousOccupied, status: previousRoomStatus })
+            .eq('id', resolvedRoomId);
+        }
+
+        res.status(502).json({
+          error: `Check-in blocked: could not send welcome email to ${tenant.email} (${emailErr?.message || 'SMTP delivery failed'}). Please verify the email address or Gmail settings and try again.`,
+        });
+        return;
       }
     }
 
@@ -186,6 +259,7 @@ router.post('/', async (req: Request, res: Response): Promise<void> => {
       advancePaid: Boolean(tenant.advance_paid),
       status: tenant.status,
       paid: Boolean(tenant.paid),
+      welcomeEmailSent,
     });
   } catch (error: any) {
     console.error('[Tenants POST error]:', error.message || error);

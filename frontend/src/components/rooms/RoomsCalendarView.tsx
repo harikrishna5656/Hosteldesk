@@ -27,7 +27,9 @@ export default function RoomsCalendarView({ rooms }: { rooms: Room[] }) {
               <tr key={r.id} className="border-t border-border">
                 <td className="p-3 font-medium sticky left-0 bg-card text-foreground">
                   <div>Room {r.number}</div>
-                  <div className="text-[10px] text-muted-foreground">{r.type}</div>
+                  <div className="text-[10px] text-muted-foreground">
+                    {r.capacity >= 4 ? `${r.capacity}-Sharing` : r.type}
+                  </div>
                 </td>
                 {days.map((_, i) => {
                   const occupied = r.occupied / r.capacity;

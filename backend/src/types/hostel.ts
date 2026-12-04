@@ -12,6 +12,11 @@ export interface Hostel {
   pincode: string;
   contact_phone: string;
   contact_email: string;
+  hostel_registration_number?: string;
+  fssai_registration_number: string;
+  fssai_valid_upto?: string | null;
+  gst_number?: string;
+  fire_noc_number?: string;
   monthly_target_revenue?: number;
   created_at: string;
 }

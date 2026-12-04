@@ -32,9 +32,14 @@ model Hostel {
   city                 String          @default("Hyderabad") @db.VarChar(100)
   state                String          @default("Telangana") @db.VarChar(100)
   pincode              String          @default("") @db.VarChar(20)
-  contactPhone         String          @default("") @map("contact_phone") @db.VarChar(50)
-  contactEmail         String          @default("") @map("contact_email") @db.VarChar(255)
-  monthlyTargetRevenue Decimal?        @default(0) @map("monthly_target_revenue") @db.Decimal(12, 2)
+  contactPhone             String          @default("") @map("contact_phone") @db.VarChar(50)
+  contactEmail             String          @default("") @map("contact_email") @db.VarChar(255)
+  hostelRegistrationNumber String          @default("") @map("hostel_registration_number") @db.VarChar(100)
+  fssaiRegistrationNumber  String          @default("") @map("fssai_registration_number") @db.VarChar(100)
+  fssaiValidUpto           DateTime?       @map("fssai_valid_upto") @db.Date
+  gstNumber                String          @default("") @map("gst_number") @db.VarChar(50)
+  fireNocNumber            String          @default("") @map("fire_noc_number") @db.VarChar(100)
+  monthlyTargetRevenue     Decimal?        @default(0) @map("monthly_target_revenue") @db.Decimal(12, 2)
   createdAt            DateTime?       @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt            DateTime?       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   expenses             Expense[]

@@ -1,6 +1,15 @@
 import { Router, Request, Response } from 'express';
-import { sendRentReminder, sendPaymentConfirmation } from '../services/email.js';
+import {
+  buildCheckinWelcomePayload,
+  sendCheckinWelcome,
+  sendRentReminder,
+  sendPaymentConfirmation,
+} from '../services/email.js';
 import nodemailer from 'nodemailer';
+import { authMiddleware } from '../middleware/auth.js';
+import { supabase } from '../db/supabase.js';
+import { getUserHostelIds } from '../utils/hostelScope.js';
+import { isUUID } from '../utils/uuid.js';
 
 const router = Router();
 
@@ -121,6 +130,86 @@ router.post('/payment-confirmation', async (req: Request, res: Response): Promis
   } catch (error) {
     console.error('Error sending payment confirmation:', error);
     res.status(500).json({ error: 'Failed to send payment confirmation email' });
+  }
+});
+
+// Send or resend check-in welcome email for an owned tenant
+router.post('/checkin-welcome', authMiddleware, async (req: Request, res: Response): Promise<void> => {
+  try {
+    const userId = req.user?.id;
+    if (!userId) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+
+    const { tenantId } = req.body || {};
+    if (!tenantId || !isUUID(tenantId)) {
+      res.status(400).json({ error: 'Valid tenantId is required' });
+      return;
+    }
+
+    const ownedHostelIds = await getUserHostelIds(userId);
+    if (ownedHostelIds.length === 0) {
+      res.status(403).json({ error: 'No owned hostels found' });
+      return;
+    }
+
+    const { data: tenant, error: tenantErr } = await supabase
+      .from('tenants')
+      .select('*')
+      .eq('id', tenantId)
+      .in('hostel_id', ownedHostelIds)
+      .maybeSingle();
+
+    if (tenantErr) throw tenantErr;
+    if (!tenant) {
+      res.status(404).json({ error: 'Tenant not found in your hostel branches' });
+      return;
+    }
+
+    const { data: hostelRow, error: hostelErr } = await supabase
+      .from('hostels')
+      .select(
+        'name, type, address, city, state, pincode, contact_phone, contact_email, hostel_registration_number, fssai_registration_number, gst_number, fire_noc_number'
+      )
+      .eq('id', tenant.hostel_id)
+      .single();
+
+    if (hostelErr || !hostelRow) {
+      res.status(404).json({ error: 'Hostel branch details not found' });
+      return;
+    }
+
+    let roomRow: any = null;
+    if (tenant.room_id) {
+      const { data } = await supabase
+        .from('rooms')
+        .select('type, capacity, floor')
+        .eq('id', tenant.room_id)
+        .maybeSingle();
+      roomRow = data;
+    } else {
+      const { data } = await supabase
+        .from('rooms')
+        .select('type, capacity, floor')
+        .eq('hostel_id', tenant.hostel_id)
+        .eq('room_number', tenant.room_number)
+        .maybeSingle();
+      roomRow = data;
+    }
+
+    const payload = buildCheckinWelcomePayload(tenant, hostelRow, roomRow);
+    await sendCheckinWelcome(payload);
+
+    res.json({
+      success: true,
+      message: `Check-in welcome email sent to ${tenant.email}`,
+    });
+  } catch (error: any) {
+    console.error('Error sending check-in welcome email:', error?.message || error);
+    res.status(502).json({
+      error: error?.message || 'Failed to send check-in welcome email',
+    });
   }
 });
 
