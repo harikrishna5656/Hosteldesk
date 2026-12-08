@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import crypto from 'crypto';
 import { supabase } from '../db/supabase.js';
 import { authMiddleware } from '../middleware/auth.js';
+import { enforceLimit } from '../middleware/planGuard.js';
 import { isUUID } from '../utils/uuid.js';
 import { Hostel, HostelPortfolioSummary } from '../types/hostel.js';
 
@@ -159,7 +160,7 @@ router.get('/', async (req: Request, res: Response): Promise<void> => {
 });
 
 // 3. Create a new hostel branch for authenticated user
-router.post('/', async (req: Request, res: Response): Promise<void> => {
+router.post('/', enforceLimit('hostels', () => 1), async (req: Request, res: Response): Promise<void> => {
   try {
     const userId = req.user?.id;
     if (!userId) {

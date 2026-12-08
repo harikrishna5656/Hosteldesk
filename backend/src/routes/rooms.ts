@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { supabase } from '../db/supabase.js';
 import { isUUID } from '../utils/uuid.js';
 import { authMiddleware } from '../middleware/auth.js';
+import { enforceLimit } from '../middleware/planGuard.js';
 import { getUserHostelIds } from '../utils/hostelScope.js';
 
 const router = Router();
@@ -77,7 +78,10 @@ router.get('/', async (req: Request, res: Response): Promise<void> => {
 });
 
 // POST create room (strictly in an owned hostel)
-router.post('/', async (req: Request, res: Response): Promise<void> => {
+router.post(
+  '/',
+  enforceLimit('beds', (req) => Math.max(1, Number(req.body?.capacity) || 1)),
+  async (req: Request, res: Response): Promise<void> => {
   try {
     const userId = req.user?.id;
     if (!userId) {
@@ -136,7 +140,14 @@ router.post('/', async (req: Request, res: Response): Promise<void> => {
 });
 
 // POST bulk create multiple rooms (strictly in an owned hostel)
-router.post('/bulk', async (req: Request, res: Response): Promise<void> => {
+router.post(
+  '/bulk',
+  enforceLimit('beds', (req) =>
+    Array.isArray(req.body?.rooms)
+      ? req.body.rooms.reduce((sum: number, r: any) => sum + Math.max(1, Number(r?.capacity) || 1), 0)
+      : 0
+  ),
+  async (req: Request, res: Response): Promise<void> => {
   try {
     const userId = req.user?.id;
     if (!userId) {

@@ -37,6 +37,8 @@ import {
 import { useSectionTransition } from "@/hooks/use-section-transition";
 import { type Tenant, type Payment, formatINR } from "@/lib/mockData";
 import { useHostel } from "@/lib/hostelContext";
+import { useAuth } from "@/lib/auth";
+import { emitPlanLimitIf402 } from "@/hooks/usePlan";
 import { API_URL } from "@/lib/apiConfig";
 import { AddHostelDialog } from "@/components/dialogs/AddHostelDialog";
 import {
@@ -58,11 +60,14 @@ export const Route = createFileRoute("/tenants")({
 });
 
 function TenantsPage() {
+  const { user } = useAuth();
   const {
     tenants,
     allRooms,
     addTenant,
     resendCheckinWelcome,
+    getTenantAadhaarUrl,
+    deleteTenantAadhaar,
     updateTenant,
     deleteTenant,
     addPayment,
@@ -142,9 +147,12 @@ function TenantsPage() {
 
     // Attempt to deliver live email via backend Nodemailer service
     try {
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (user?.token) headers.Authorization = `Bearer ${user.token}`;
+
       const res = await fetch(`${API_URL}/api/email/rent-reminder`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({
           tenantEmail: targetEmail,
           tenantName: t.name,
@@ -159,6 +167,12 @@ function TenantsPage() {
         toast.success(`Rent reminder #${updatedCount} sent to ${targetEmail}`, {
           description: `Email delivered via Nodemailer for cycle ${cycle.nextCycleLabel} (${formatINR(t.rentAmount)})`,
         });
+        return;
+      }
+      if (res.status === 402) {
+        const errData = await res.json().catch(() => ({}));
+        emitPlanLimitIf402(res.status, errData);
+        toast.error("Feature requires Starter plan", { description: errData?.error });
         return;
       }
     } catch {
@@ -187,7 +201,7 @@ function TenantsPage() {
     }
   };
 
-  // Check-in submission
+  // Check-in submission (atomic RPC creates tenant + initial Advance/Rent payments cleanly)
   const handleAddTenant = async (
     t: Tenant,
     options?: {
@@ -195,42 +209,21 @@ function TenantsPage() {
       advanceMethod?: Payment["method"];
       collectRent?: boolean;
       rentMethod?: Payment["method"];
+      aadhaarLast4?: string;
+      consentAccepted?: boolean;
+      aadhaarFile?: File;
     }
   ) => {
-    await addTenant(t, options);
+    const result = await addTenant(t, options);
 
-    const today = new Date().toISOString().slice(0, 10);
-
-    // Record advance payment separately if selected
-    if (options?.collectAdvance && t.advanceAmount && t.advanceAmount > 0) {
-      await addPayment({
-        hostelId: t.hostelId,
-        tenantName: t.name,
-        roomNumber: t.roomNumber,
-        amount: t.advanceAmount,
-        method: options.advanceMethod || "UPI",
-        date: today,
-        type: "Advance",
-        notes: `Security deposit / Advance collected at check-in for Room ${t.roomNumber}`,
-      });
-    }
-
-    // Record 1st month rent if collected upfront
-    if (options?.collectRent && t.rentAmount > 0) {
-      await addPayment({
-        hostelId: t.hostelId,
-        tenantName: t.name,
-        roomNumber: t.roomNumber,
-        amount: t.rentAmount,
-        method: options.rentMethod || "UPI",
-        date: today,
-        type: "Rent",
-        notes: `First month rent collected at check-in for Room ${t.roomNumber}`,
-      });
-    }
+    const emailNote = t.email
+      ? result.welcomeEmailSent
+        ? ` • Welcome email sent to ${t.email}`
+        : " • Welcome email queued for retry"
+      : "";
 
     toast.success(`${t.name} checked in to Room ${t.roomNumber}`, {
-      description: `Monthly Rent: ${formatINR(t.rentAmount)} • Advance Deposit: ${formatINR(t.advanceAmount || 0)} • Welcome email sent to ${t.email}`,
+      description: `Monthly Rent: ${formatINR(t.rentAmount)} • Advance Deposit: ${formatINR(t.advanceAmount || 0)}${emailNote}`,
     });
     setShowCheckIn(false);
   };
@@ -301,31 +294,20 @@ function TenantsPage() {
   ) => {
     const today = new Date().toISOString().slice(0, 10);
 
-    await updateTenant({
-      ...t,
-      status: "left",
-      advanceReturned: true,
-      advanceReturnDate: today,
-      advanceRefundAmount: refundAmount,
-      maintenanceDeduction,
-      negligencePenalty,
-      noticeStatus,
-      advanceNotes: deductionNote,
-    });
-
-    // Record advance refund payment if net refund amount > 0
-    if (refundAmount > 0) {
-      await addPayment({
-        hostelId: t.hostelId,
-        tenantName: t.name,
-        roomNumber: t.roomNumber,
-        amount: refundAmount,
-        method: refundMethod,
-        date: today,
-        type: "Advance Refund",
-        notes: deductionNote || `Advance refund after deductions (Maint: ${formatINR(maintenanceDeduction)}, Penalty: ${formatINR(negligencePenalty)}) on vacating Room ${t.roomNumber}`,
-      });
-    }
+    await updateTenant(
+      {
+        ...t,
+        status: "left",
+        advanceReturned: true,
+        advanceReturnDate: today,
+        advanceRefundAmount: refundAmount,
+        maintenanceDeduction,
+        negligencePenalty,
+        noticeStatus,
+        advanceNotes: deductionNote,
+      },
+      { refundMethod }
+    );
 
     toast.success(`${t.name} checked out`, {
       description: `Bed in Room ${t.roomNumber} vacated • Net advance refund: ${formatINR(refundAmount)} (Maint: -${formatINR(maintenanceDeduction)}, Penalty: -${formatINR(negligencePenalty)})`,
@@ -526,6 +508,14 @@ function TenantsPage() {
           onCheckOut={() => setCheckingOutTenant(active)}
           onRemind={() => sendReminder(active)}
           onResendWelcome={() => handleResendWelcome(active)}
+          onViewAadhaar={() => getTenantAadhaarUrl(active.id)}
+          onDeleteAadhaar={async () => {
+            await deleteTenantAadhaar(active.id);
+            setActive((prev) =>
+              prev ? { ...prev, aadhaarLast4: null, hasAadhaarDocument: false, consentAt: null } : null
+            );
+            toast.success("ID proof deleted from private storage");
+          }}
           onCollectRent={() => setCollectingRentTenant(active)}
           onDelete={() => handleDeleteTenant(active)}
         />
@@ -738,6 +728,8 @@ function TenantDrawer({
   onCheckOut,
   onRemind,
   onResendWelcome,
+  onViewAadhaar,
+  onDeleteAadhaar,
   onCollectRent,
   onDelete,
 }: {
@@ -747,11 +739,41 @@ function TenantDrawer({
   onCheckOut: () => void;
   onRemind: () => void;
   onResendWelcome: () => Promise<void> | void;
+  onViewAadhaar: () => Promise<{ signedUrl: string; expiresIn: number; mimeType: string; aadhaarLast4?: string | null }>;
+  onDeleteAadhaar: () => Promise<void>;
   onCollectRent: () => void;
   onDelete: () => void;
 }) {
   const cycle = getTenantCycleInfo(tenant);
   const [resendingWelcome, setResendingWelcome] = useState(false);
+  const [loadingDoc, setLoadingDoc] = useState(false);
+  const [deletingDoc, setDeletingDoc] = useState(false);
+
+  const handleOpenAadhaar = async () => {
+    if (loadingDoc) return;
+    setLoadingDoc(true);
+    try {
+      const { signedUrl } = await onViewAadhaar();
+      window.open(signedUrl, "_blank", "noopener,noreferrer");
+    } catch (err: any) {
+      toast.error("Unable to open ID proof", { description: err?.message });
+    } finally {
+      setLoadingDoc(false);
+    }
+  };
+
+  const handleDeleteAadhaar = async () => {
+    if (deletingDoc) return;
+    if (!window.confirm("Permanently remove the stored Aadhaar image and last-4 digits for this resident?")) return;
+    setDeletingDoc(true);
+    try {
+      await onDeleteAadhaar();
+    } catch (err: any) {
+      toast.error("Failed to delete ID proof", { description: err?.message });
+    } finally {
+      setDeletingDoc(false);
+    }
+  };
 
   const handleResendClick = async () => {
     if (resendingWelcome) return;
@@ -822,9 +844,36 @@ function TenantDrawer({
 
           <div className="mt-6">
             <h4 className="font-semibold text-xs uppercase tracking-wider text-muted-foreground mb-2">ID proof on file</h4>
-            <div className="rounded-xl border border-dashed border-border p-4 text-center text-xs text-muted-foreground bg-muted/20">
-              <p className="font-mono font-medium text-foreground">Aadhaar Verified</p>
-              <p className="mt-1 text-[11px] text-emerald-600 flex items-center justify-center gap-1"><ShieldCheck size={13} /> Verified & encrypted</p>
+            <div className="rounded-xl border border-dashed border-border p-4 text-center text-xs text-muted-foreground bg-muted/20 space-y-2">
+              <p className="font-mono font-medium text-foreground">
+                {tenant.aadhaarLast4 ? `XXXX XXXX ${tenant.aadhaarLast4}` : "Aadhaar on record"}
+              </p>
+              <p className="text-[11px] text-emerald-600 flex items-center justify-center gap-1">
+                <ShieldCheck size={13} />
+                {tenant.hasAadhaarDocument ? "Stored in Private S3 Bucket" : "Last-4 masked verification"}
+              </p>
+              {(tenant.hasAadhaarDocument || tenant.aadhaarLast4) && (
+                <div className="flex items-center justify-center gap-2 pt-1">
+                  {tenant.hasAadhaarDocument && (
+                    <button
+                      type="button"
+                      onClick={handleOpenAadhaar}
+                      disabled={loadingDoc}
+                      className="px-3 py-1.5 rounded-lg bg-card border border-border text-[11px] font-semibold text-foreground hover:bg-muted transition"
+                    >
+                      {loadingDoc ? "Signing…" : "View ID (5m Link)"}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleDeleteAadhaar}
+                    disabled={deletingDoc}
+                    className="px-3 py-1.5 rounded-lg border border-destructive/25 text-[11px] font-semibold text-destructive hover:bg-destructive/10 transition"
+                  >
+                    {deletingDoc ? "Deleting…" : "Wipe ID Data"}
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -912,6 +961,9 @@ function CheckInModal({
       advanceMethod?: Payment["method"];
       collectRent?: boolean;
       rentMethod?: Payment["method"];
+      aadhaarLast4?: string;
+      consentAccepted?: boolean;
+      aadhaarFile?: File;
     }
   ) => Promise<void> | void;
 }) {
@@ -948,6 +1000,7 @@ function CheckInModal({
     collectRentNow: true,
     rentMethod: "UPI" as Payment["method"],
     aadhaarNumber: "",
+    consentAccepted: true,
   });
 
   const selectedRoom = useMemo(
@@ -955,7 +1008,7 @@ function CheckInModal({
     [branchRooms, form.roomNumber]
   );
 
-  const [aadhaarFile, setAadhaarFile] = useState<{ name: string; size: number; preview?: string } | null>(null);
+  const [aadhaarFile, setAadhaarFile] = useState<{ name: string; size: number; preview?: string; file: File } | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -992,8 +1045,8 @@ function CheckInModal({
     }
     const isImage = file.type.startsWith("image/");
     const preview = isImage ? URL.createObjectURL(file) : undefined;
-    setAadhaarFile({ name: file.name, size: file.size, preview });
-    toast.success("Aadhaar uploaded", { description: "Document attached securely" });
+    setAadhaarFile({ name: file.name, size: file.size, preview, file });
+    toast.success("Aadhaar attached", { description: "Ready for private S3 storage upload" });
   };
 
   const onlyDigits = (raw: string, maxLen?: number) => {
@@ -1007,7 +1060,7 @@ function CheckInModal({
   };
 
   const validPhone = /^\d{10}$/.test(form.phone);
-  const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim());
+  const validEmail = !form.email.trim() || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim());
   const validAadhaar = /^\d{4} \d{4} \d{4}$/.test(form.aadhaarNumber.trim());
 
   const checkInStart = new Date(form.checkInDate || Date.now());
@@ -1061,19 +1114,25 @@ function CheckInModal({
       toast.error("Aadhaar card upload is mandatory", { description: "Required for ID verification" });
       return;
     }
+    if (!form.consentAccepted) {
+      toast.error("ID storage consent required", { description: "Confirm resident consent before uploading ID proof" });
+      return;
+    }
 
     setSubmitError(null);
     setSubmitting(true);
     try {
       const startStr = checkInStart.toISOString().slice(0, 10);
       const endStr = checkInEnd.toISOString().slice(0, 10);
+      const aadhaarDigits = form.aadhaarNumber.replace(/\D/g, "");
+      const aadhaarLast4 = aadhaarDigits.slice(-4);
 
       const newTenant: Tenant = {
         id: `t${Date.now()}`,
         hostelId: selectedHostelId,
         name: form.name.trim(),
         phone: form.phone.trim(),
-        email: form.email.trim() || `${form.name.toLowerCase().replace(/\s+/g, "")}@gmail.com`,
+        email: form.email.trim(),
         roomNumber: form.roomNumber.trim(),
         checkIn: startStr,
         cycleStartDate: startStr,
@@ -1085,6 +1144,7 @@ function CheckInModal({
         status: "active",
         paid: form.collectRentNow,
         remindersSent: 0,
+        aadhaarLast4,
       };
 
       await onSubmit(newTenant, {
@@ -1092,9 +1152,12 @@ function CheckInModal({
         advanceMethod: form.advanceMethod,
         collectRent: form.collectRentNow,
         rentMethod: form.rentMethod,
+        aadhaarLast4,
+        consentAccepted: form.consentAccepted,
+        aadhaarFile: aadhaarFile.file,
       });
     } catch (err: any) {
-      const msg = err?.message || "Check-in blocked: failed to deliver welcome email.";
+      const msg = err?.message || "Failed to check in resident.";
       setSubmitError(msg);
       toast.error("Check-in failed", { description: msg });
     } finally {
@@ -1260,14 +1323,13 @@ function CheckInModal({
                   </p>
                 )}
               </Field>
-              <Field label="Email (for reminders) *">
+              <Field label="Email (optional, for welcome pass & reminders)">
                 <input
-                  required
                   type="email"
                   value={form.email}
                   onChange={(e) => set("email", e.target.value)}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-border bg-background text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-[#0B0B0B] focus:border-[#0B0B0B] dark:focus:ring-[#EEFF2E]"
-                  placeholder="resident@gmail.com"
+                  placeholder="resident@gmail.com (optional)"
                 />
               </Field>
             </div>
@@ -1368,6 +1430,18 @@ function CheckInModal({
                   </div>
                 )}
               </div>
+
+              <label className="flex items-start gap-2 text-[11px] text-muted-foreground cursor-pointer pt-1">
+                <input
+                  type="checkbox"
+                  checked={form.consentAccepted}
+                  onChange={(e) => set("consentAccepted", e.target.checked)}
+                  className="mt-0.5 rounded border-border w-3.5 h-3.5 text-[#0B0B0B] focus:ring-[#0B0B0B] dark:focus:ring-[#EEFF2E]"
+                />
+                <span>
+                  Resident consents to storing masked Aadhaar (last 4 digits) and ID document in private encrypted storage for KYC verification.
+                </span>
+              </label>
             </div>
 
             {/* Aadhaar Section */}
@@ -1452,6 +1526,18 @@ function CheckInModal({
                   </div>
                 )}
               </div>
+
+              <label className="flex items-start gap-2 text-[11px] text-muted-foreground cursor-pointer pt-1">
+                <input
+                  type="checkbox"
+                  checked={form.consentAccepted}
+                  onChange={(e) => set("consentAccepted", e.target.checked)}
+                  className="mt-0.5 rounded border-border w-3.5 h-3.5 text-[#0B0B0B] focus:ring-[#0B0B0B] dark:focus:ring-[#EEFF2E]"
+                />
+                <span>
+                  Resident consents to storing masked Aadhaar (last 4 digits) and ID document in private encrypted storage for KYC verification.
+                </span>
+              </label>
             </div>
           </div>
 

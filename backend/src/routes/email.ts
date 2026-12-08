@@ -4,9 +4,11 @@ import {
   sendCheckinWelcome,
   sendRentReminder,
   sendPaymentConfirmation,
+  sendSupportRequest,
 } from '../services/email.js';
 import nodemailer from 'nodemailer';
 import { authMiddleware } from '../middleware/auth.js';
+import { requireFeature } from '../middleware/planGuard.js';
 import { supabase } from '../db/supabase.js';
 import { getUserHostelIds } from '../utils/hostelScope.js';
 import { isUUID } from '../utils/uuid.js';
@@ -79,8 +81,12 @@ router.post('/test', async (req: Request, res: Response): Promise<void> => {
   }
 });
 
-// Send rent reminder email
-router.post('/rent-reminder', async (req: Request, res: Response): Promise<void> => {
+// Send rent reminder email (Starter+ feature gated)
+router.post(
+  '/rent-reminder',
+  authMiddleware,
+  requireFeature('email_reminders'),
+  async (req: Request, res: Response): Promise<void> => {
   try {
     const { tenantEmail, tenantName, amount, dueDate, roomNumber, hostelName, cycleLabel } = req.body;
 
@@ -209,6 +215,33 @@ router.post('/checkin-welcome', authMiddleware, async (req: Request, res: Respon
     console.error('Error sending check-in welcome email:', error?.message || error);
     res.status(502).json({
       error: error?.message || 'Failed to send check-in welcome email',
+    });
+  }
+});
+
+// Send owner support message from Contact Us page
+router.post('/support', authMiddleware, async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { senderName, senderEmail, topic, branchName, subject, message } = req.body || {};
+    if (!subject || !message) {
+      res.status(400).json({ error: 'Subject and message are required' });
+      return;
+    }
+
+    await sendSupportRequest({
+      senderName: String(senderName || req.user?.name || 'HostelDesk Owner').trim(),
+      senderEmail: String(senderEmail || req.user?.email || '').trim(),
+      topic: String(topic || 'General Support').trim(),
+      branchName: String(branchName || 'All Hostels').trim(),
+      subject: String(subject).trim(),
+      message: String(message).trim(),
+    });
+
+    res.json({ success: true, message: 'Support message sent successfully' });
+  } catch (error: any) {
+    console.error('Error sending support request:', error?.message || error);
+    res.status(502).json({
+      error: error?.message || 'Failed to send support message',
     });
   }
 });

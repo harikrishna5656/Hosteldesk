@@ -9,6 +9,7 @@ import {
 } from "./mockData";
 
 import { API_URL } from "./apiConfig";
+import { emitPlanLimitIf402 } from "./planContext";
 
 export interface LoadingStates {
   addHostel: boolean;
@@ -64,10 +65,15 @@ interface HostelContextType {
       advanceMethod?: string;
       collectRent?: boolean;
       rentMethod?: string;
+      aadhaarLast4?: string;
+      consentAccepted?: boolean;
+      aadhaarFile?: File;
     }
-  ) => Promise<void>;
+  ) => Promise<{ tenant: Tenant; welcomeEmailSent: boolean; createdPayments: Payment[] }>;
   resendCheckinWelcome: (tenantId: string) => Promise<void>;
-  updateTenant: (tenant: Tenant) => Promise<void>;
+  getTenantAadhaarUrl: (tenantId: string) => Promise<{ signedUrl: string; expiresIn: number; mimeType: string; aadhaarLast4?: string | null }>;
+  deleteTenantAadhaar: (tenantId: string) => Promise<void>;
+  updateTenant: (tenant: Tenant, extra?: { refundMethod?: Payment["method"] }) => Promise<void>;
   deleteTenant: (id: string) => void;
 
   addPayment: (payment: Omit<Payment, "id" | "hostelId"> & { hostelId?: string }) => Promise<void>;
@@ -399,6 +405,7 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
             setActiveHostelIdState(saved.id);
           } else {
             const errData = await res.json().catch(() => ({}));
+            emitPlanLimitIf402(res.status, errData);
             setHostels((prev) => prev.filter((h) => h.id !== newHostel.id));
             setActiveHostelIdState(prevActiveId);
             throw new Error(errData.error || "Failed to create hostel branch");
@@ -433,9 +440,14 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
           if (res.ok) {
             const saved = await res.json();
             setRoomsList((prev) => [...prev.filter((r) => r.id !== tempId), saved]);
+          } else {
+            const errData = await res.json().catch(() => ({}));
+            emitPlanLimitIf402(res.status, errData);
+            setRoomsList((prev) => prev.filter((r) => r.id !== tempId));
+            throw new Error(errData.error || "Failed to add room");
           }
         }
-      } catch {} finally {
+      } finally {
         setMutationLoading("addRoom", false);
       }
     },
@@ -464,6 +476,7 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
           });
           const data = await res.json().catch(() => ({}));
           if (!res.ok) {
+            emitPlanLimitIf402(res.status, data);
             throw new Error(data.error || "Failed to create rooms");
           }
           const created: Room[] = Array.isArray(data.created) ? data.created : [];
@@ -583,8 +596,11 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
         advanceMethod?: string;
         collectRent?: boolean;
         rentMethod?: string;
+        aadhaarLast4?: string;
+        consentAccepted?: boolean;
+        aadhaarFile?: File;
       }
-    ) => {
+    ): Promise<{ tenant: Tenant; welcomeEmailSent: boolean; createdPayments: Payment[] }> => {
       setMutationLoading("addTenant", true);
       const targetHostelId = tenantData.hostelId || currentHostelId || hostels[0]?.id || "";
       const tempId = "t_" + Date.now();
@@ -592,6 +608,7 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
         ...tenantData,
         id: tempId,
         hostelId: targetHostelId,
+        aadhaarLast4: checkInMeta?.aadhaarLast4 || tenantData.aadhaarLast4 || null,
       };
 
       // Optimistic update
@@ -641,11 +658,11 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
         );
       };
 
-      // Live Backend / Supabase API Call (strict welcome email enforcement)
       try {
         if (!API_URL) {
-          throw new Error("Backend API is not connected; cannot send mandatory check-in welcome email.");
+          throw new Error("Backend API is not connected.");
         }
+        const { aadhaarFile, ...metaFields } = checkInMeta || {};
         const res = await fetch(`${API_URL}/api/tenants`, {
           method: "POST",
           headers: getAuthHeaders(),
@@ -653,19 +670,57 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
             ...tenantData,
             hostelId: targetHostelId,
             sendWelcomeEmail: true,
-            ...(checkInMeta || {}),
+            ...metaFields,
           }),
         });
         if (!res.ok) {
-          let errMsg = "Failed to check in tenant and send welcome email.";
+          let errMsg = "Failed to check in tenant.";
           try {
             const errData = await res.json();
             if (errData?.error) errMsg = errData.error;
           } catch {}
           throw new Error(errMsg);
         }
-        const saved = await res.json();
-        setTenantsList((prev) => [saved, ...prev.filter((t) => t.id !== tempId && t.id !== saved.id)]);
+        const data = await res.json();
+        const welcomeEmailSent = Boolean(data.welcomeEmailSent);
+        const createdPayments: Payment[] = Array.isArray(data.createdPayments) ? data.createdPayments : [];
+        let savedTenant: Tenant = { ...data };
+        delete (savedTenant as any).welcomeEmailSent;
+        delete (savedTenant as any).createdPayments;
+
+        // Upload Aadhaar ID proof to private Supabase S3 bucket if provided
+        if (aadhaarFile && savedTenant.id && !savedTenant.id.startsWith("t_")) {
+          const fd = new FormData();
+          fd.append("file", aadhaarFile);
+          if (metaFields.aadhaarLast4) fd.append("aadhaarLast4", metaFields.aadhaarLast4);
+          if (metaFields.consentAccepted) fd.append("consentAccepted", "true");
+
+          const authHdrs = getAuthHeaders() as Record<string, string>;
+          const uploadHeaders: Record<string, string> = {};
+          if (authHdrs.Authorization) uploadHeaders.Authorization = authHdrs.Authorization;
+
+          const upRes = await fetch(`${API_URL}/api/tenants/${savedTenant.id}/aadhaar`, {
+            method: "POST",
+            headers: uploadHeaders,
+            body: fd,
+          });
+          if (upRes.ok) {
+            const upData = await upRes.json();
+            if (upData?.tenant) {
+              savedTenant = upData.tenant;
+            }
+          }
+        }
+
+        setTenantsList((prev) => [savedTenant, ...prev.filter((t) => t.id !== tempId && t.id !== savedTenant.id)]);
+        if (createdPayments.length > 0) {
+          setPaymentsList((prev) => {
+            const existingIds = new Set(prev.map((p) => p.id));
+            const uniqueNew = createdPayments.filter((p) => !existingIds.has(p.id));
+            return [...uniqueNew, ...prev];
+          });
+        }
+        return { tenant: savedTenant, welcomeEmailSent, createdPayments };
       } catch (err) {
         rollbackOptimistic();
         throw err;
@@ -674,6 +729,39 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
       }
     },
     [currentHostelId, hostels, getAuthHeaders, setMutationLoading]
+  );
+
+  const getTenantAadhaarUrl = useCallback(
+    async (tenantId: string) => {
+      if (!API_URL) throw new Error("Backend API is not connected.");
+      const res = await fetch(`${API_URL}/api/tenants/${tenantId}/aadhaar-url`, {
+        headers: getAuthHeaders(),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || "Failed to load ID proof URL.");
+      }
+      return data;
+    },
+    [getAuthHeaders]
+  );
+
+  const deleteTenantAadhaar = useCallback(
+    async (tenantId: string) => {
+      if (!API_URL) throw new Error("Backend API is not connected.");
+      const res = await fetch(`${API_URL}/api/tenants/${tenantId}/aadhaar`, {
+        method: "DELETE",
+        headers: getAuthHeaders(),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || "Failed to delete ID proof.");
+      }
+      if (data?.tenant) {
+        setTenantsList((prev) => prev.map((t) => (t.id === tenantId ? data.tenant : t)));
+      }
+    },
+    [getAuthHeaders]
   );
 
   const resendCheckinWelcome = useCallback(
@@ -698,7 +786,7 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
     [getAuthHeaders]
   );
 
-  const updateTenant = useCallback(async (updatedTenant: Tenant) => {
+  const updateTenant = useCallback(async (updatedTenant: Tenant, extra?: { refundMethod?: Payment["method"] }) => {
     setMutationLoading("updateTenant", true);
     setTenantsList((prev) => {
       const oldTenant = prev.find((t) => t.id === updatedTenant.id);
@@ -732,11 +820,20 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
 
     try {
       if (API_URL && !updatedTenant.id.startsWith("t_")) {
-        await fetch(`${API_URL}/api/tenants/${updatedTenant.id}`, {
+        const res = await fetch(`${API_URL}/api/tenants/${updatedTenant.id}`, {
           method: "PUT",
           headers: getAuthHeaders(),
-          body: JSON.stringify(updatedTenant),
+          body: JSON.stringify({ ...updatedTenant, ...(extra || {}) }),
         });
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.refundPayment) {
+            setPaymentsList((prev) => {
+              if (prev.some((p) => p.id === data.refundPayment.id)) return prev;
+              return [data.refundPayment, ...prev];
+            });
+          }
+        }
       }
     } catch {} finally {
       setMutationLoading("updateTenant", false);
@@ -869,6 +966,8 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
         canDeleteRoom,
         addTenant,
         resendCheckinWelcome,
+        getTenantAadhaarUrl,
+        deleteTenantAadhaar,
         updateTenant,
         deleteTenant,
         addPayment,

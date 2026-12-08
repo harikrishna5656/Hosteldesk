@@ -13,6 +13,7 @@ import {
 import appCss from "../styles.css?url";
 import { AppShell } from "@/components/layout/AppShell";
 import { AuthProvider } from "@/lib/auth";
+import { PlanProvider } from "@/lib/planContext";
 import { HostelProvider } from "@/lib/hostelContext";
 
 function NotFoundComponent() {
@@ -151,9 +152,11 @@ function RootComponent() {
   return (
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
-        <HostelProvider>
-          <AppShell />
-        </HostelProvider>
+        <PlanProvider>
+          <HostelProvider>
+            <AppShell />
+          </HostelProvider>
+        </PlanProvider>
       </AuthProvider>
     </QueryClientProvider>
   );

@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import bcrypt from 'bcryptjs';
 import { fileURLToPath } from 'url';
 import { supabase } from '../db/supabase.js';
 
@@ -8,6 +9,12 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DATA_DIR = path.resolve(__dirname, '../../data');
 const USERS_FILE = path.join(DATA_DIR, 'users.json');
+
+const LEGACY_SALT = process.env.AUTH_SALT || 'hosteldesk_salt_2026';
+const BCRYPT_ROUNDS = 10;
+const MAX_FAILED_LOGIN_ATTEMPTS = 5;
+const LOCKOUT_MINUTES = 15;
+const REFRESH_TOKEN_DAYS = 30;
 
 export interface StoredUser {
   id: string;
@@ -17,10 +24,40 @@ export interface StoredUser {
   createdAt: string;
 }
 
-const SALT = process.env.AUTH_SALT || 'hosteldesk_salt_2026';
+export type PublicUser = Omit<StoredUser, 'passwordHash'>;
 
-export function hashPassword(password: string): string {
-  return crypto.createHash('sha256').update(`${password}_${SALT}`).digest('hex');
+export class AuthError extends Error {
+  status: number;
+  code: string;
+  constructor(message: string, status: number, code: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export function hashLegacySha256(password: string): string {
+  return crypto.createHash('sha256').update(`${password}_${LEGACY_SALT}`).digest('hex');
+}
+
+export async function hashPassword(password: string): Promise<string> {
+  return bcrypt.hash(password, BCRYPT_ROUNDS);
+}
+
+export async function verifyPasswordHash(
+  plain: string,
+  storedHash: string
+): Promise<{ valid: boolean; needsUpgrade: boolean }> {
+  if (!storedHash) return { valid: false, needsUpgrade: false };
+  if (storedHash.startsWith('$2a$') || storedHash.startsWith('$2b$') || storedHash.startsWith('$2y$')) {
+    const valid = await bcrypt.compare(plain, storedHash);
+    return { valid, needsUpgrade: false };
+  }
+  const legacyExpected = hashLegacySha256(plain);
+  if (storedHash === legacyExpected) {
+    return { valid: true, needsUpgrade: true };
+  }
+  return { valid: false, needsUpgrade: false };
 }
 
 function ensureDataFile(): void {
@@ -48,76 +85,60 @@ export function saveAllUsers(users: StoredUser[]): void {
   fs.writeFileSync(USERS_FILE, JSON.stringify(users, null, 2), 'utf-8');
 }
 
-export async function registerUser(name: string, email: string, password: string): Promise<{ user: Omit<StoredUser, 'passwordHash'> }> {
+export async function registerUser(
+  name: string,
+  email: string,
+  password: string
+): Promise<{ user: PublicUser }> {
   const normalized = email.trim().toLowerCase();
-  const passwordHash = hashPassword(password);
+  const passwordHash = await hashPassword(password);
   const now = new Date().toISOString();
 
-  // 1. Try Supabase PostgreSQL Database first
   if (supabase) {
-    try {
-      const { data: existing, error: checkError } = await supabase
-        .from('users')
-        .select('id')
-        .eq('email', normalized)
-        .maybeSingle();
+    const { data: existing, error: checkError } = await supabase
+      .from('users')
+      .select('id')
+      .eq('email', normalized)
+      .maybeSingle();
 
-      if (checkError) {
-        console.warn('[authStore] Supabase check user warning:', checkError.message);
-      } else if (existing) {
-        throw new Error('An account with this email already exists');
-      }
+    if (!checkError && existing) {
+      throw new AuthError('An account with this email already exists', 409, 'EMAIL_EXISTS');
+    }
 
-      const { data: createdUser, error: insertError } = await supabase
-        .from('users')
-        .insert({
-          email: normalized,
-          password_hash: passwordHash,
-          full_name: name.trim(),
-          global_role: 'owner',
-        })
-        .select('id, email, full_name, global_role, created_at')
-        .single();
+    const { data: createdUser, error: insertError } = await supabase
+      .from('users')
+      .insert({
+        email: normalized,
+        password_hash: passwordHash,
+        full_name: name.trim(),
+        global_role: 'owner',
+        failed_login_attempts: 0,
+      })
+      .select('id, email, full_name, global_role, created_at')
+      .single();
 
-      if (insertError) {
-        console.error('[authStore] Supabase user insert failed:', insertError.message);
-      } else if (createdUser) {
-        console.log(`✅ [Supabase DB] Successfully stored new user in 'users' table: ${createdUser.email} (UUID: ${createdUser.id})`);
-        
-        // Also keep local file in sync
-        const localUsers = getAllUsers();
-        if (!localUsers.some((u) => u.email === normalized)) {
-          localUsers.push({
-            id: createdUser.id,
-            name: createdUser.full_name,
-            email: createdUser.email,
-            passwordHash,
-            createdAt: createdUser.created_at || now,
-          });
-          saveAllUsers(localUsers);
-        }
+    if (!insertError && createdUser) {
+      return {
+        user: {
+          id: createdUser.id,
+          name: createdUser.full_name,
+          email: createdUser.email,
+          createdAt: createdUser.created_at || now,
+        },
+      };
+    }
 
-        return {
-          user: {
-            id: createdUser.id,
-            name: createdUser.full_name,
-            email: createdUser.email,
-            createdAt: createdUser.created_at,
-          },
-        };
-      }
-    } catch (err: any) {
-      if (err.message && err.message.includes('already exists')) {
-        throw err;
-      }
-      console.warn('[authStore] Supabase registration fallback to file storage:', err.message);
+    if (insertError?.code === '23505') {
+      throw new AuthError('An account with this email already exists', 409, 'EMAIL_EXISTS');
+    }
+    if (insertError) {
+      console.warn('[authStore] Supabase insert fallback to local file:', insertError.message);
     }
   }
 
-  // 2. Fallback to file storage
   const users = getAllUsers();
   if (users.some((u) => u.email.toLowerCase() === normalized)) {
-    throw new Error('An account with this email already exists');
+    throw new AuthError('An account with this email already exists', 409, 'EMAIL_EXISTS');
   }
 
   const newUser: StoredUser = {
@@ -127,82 +148,113 @@ export async function registerUser(name: string, email: string, password: string
     passwordHash,
     createdAt: now,
   };
-
   users.push(newUser);
   saveAllUsers(users);
-
   const { passwordHash: _, ...publicUser } = newUser;
   return { user: publicUser };
 }
 
-export async function verifyUser(email: string, password: string): Promise<Omit<StoredUser, 'passwordHash'>> {
+export async function verifyUser(email: string, password: string): Promise<PublicUser> {
   const normalized = email.trim().toLowerCase();
-  const expectedHash = hashPassword(password);
 
-  // 1. Try Supabase PostgreSQL Database first
   if (supabase) {
-    try {
-      const { data: user, error } = await supabase
-        .from('users')
-        .select('*')
-        .eq('email', normalized)
-        .maybeSingle();
+    const { data: user, error } = await supabase
+      .from('users')
+      .select('*')
+      .eq('email', normalized)
+      .maybeSingle();
 
-      if (error) {
-        console.warn('[authStore] Supabase query warning during verify:', error.message);
-      } else if (user) {
-        if (user.password_hash !== expectedHash) {
-          throw new Error('Incorrect password');
+    if (!error && user) {
+      if (user.locked_until && new Date(user.locked_until).getTime() > Date.now()) {
+        const minsLeft = Math.max(1, Math.ceil((new Date(user.locked_until).getTime() - Date.now()) / 60000));
+        throw new AuthError(
+          `Too many failed login attempts. Try again in ${minsLeft} minute(s).`,
+          429,
+          'ACCOUNT_LOCKED'
+        );
+      }
+
+      const { valid, needsUpgrade } = await verifyPasswordHash(password, user.password_hash || '');
+      if (!valid) {
+        const nextAttempts = (user.failed_login_attempts || 0) + 1;
+        const shouldLock = nextAttempts >= MAX_FAILED_LOGIN_ATTEMPTS;
+        await supabase
+          .from('users')
+          .update({
+            failed_login_attempts: nextAttempts,
+            locked_until: shouldLock
+              ? new Date(Date.now() + LOCKOUT_MINUTES * 60 * 1000).toISOString()
+              : null,
+          })
+          .eq('id', user.id);
+
+        if (shouldLock) {
+          throw new AuthError(
+            `Account temporarily locked after ${MAX_FAILED_LOGIN_ATTEMPTS} failed attempts. Try again in ${LOCKOUT_MINUTES} minutes.`,
+            429,
+            'ACCOUNT_LOCKED'
+          );
         }
-        console.log(`✅ [Supabase DB] Verified user from 'users' table: ${user.email}`);
-        return {
-          id: user.id,
-          name: user.full_name,
-          email: user.email,
-          createdAt: user.created_at,
-        };
+        throw new AuthError('Incorrect password', 401, 'INVALID_CREDENTIALS');
       }
-    } catch (err: any) {
-      if (err.message && (err.message.includes('Incorrect password') || err.message.includes('No account found'))) {
-        throw err;
+
+      const successUpdates: Record<string, any> = {};
+      if ((user.failed_login_attempts || 0) > 0 || user.locked_until) {
+        successUpdates.failed_login_attempts = 0;
+        successUpdates.locked_until = null;
       }
-      console.warn('[authStore] Supabase verify fallback to file storage:', err.message);
+      if (needsUpgrade) {
+        successUpdates.password_hash = await hashPassword(password);
+      }
+      if (Object.keys(successUpdates).length > 0) {
+        await supabase.from('users').update(successUpdates).eq('id', user.id);
+      }
+
+      return {
+        id: user.id,
+        name: user.full_name,
+        email: user.email,
+        createdAt: user.created_at,
+      };
     }
   }
 
-  // 2. Fallback to file storage
   const users = getAllUsers();
   const user = users.find((u) => u.email.toLowerCase() === normalized);
   if (!user) {
-    throw new Error('No account found with this email');
+    throw new AuthError('No account found with this email', 404, 'USER_NOT_FOUND');
   }
 
-  if (user.passwordHash !== expectedHash) {
-    throw new Error('Incorrect password');
+  const { valid, needsUpgrade } = await verifyPasswordHash(password, user.passwordHash);
+  if (!valid) {
+    throw new AuthError('Incorrect password', 401, 'INVALID_CREDENTIALS');
+  }
+
+  if (needsUpgrade) {
+    user.passwordHash = await hashPassword(password);
+    saveAllUsers(users);
   }
 
   const { passwordHash: _, ...publicUser } = user;
   return publicUser;
 }
 
-export async function findUserByEmail(email: string): Promise<Omit<StoredUser, 'passwordHash'> | null> {
+export async function findUserByEmail(email: string): Promise<PublicUser | null> {
   const normalized = email.trim().toLowerCase();
   if (supabase) {
-    try {
-      const { data, error } = await supabase
-        .from('users')
-        .select('*')
-        .eq('email', normalized)
-        .maybeSingle();
-      if (!error && data) {
-        return {
-          id: data.id,
-          name: data.full_name,
-          email: data.email,
-          createdAt: data.created_at,
-        };
-      }
-    } catch {}
+    const { data, error } = await supabase
+      .from('users')
+      .select('id, full_name, email, created_at')
+      .eq('email', normalized)
+      .maybeSingle();
+    if (!error && data) {
+      return {
+        id: data.id,
+        name: data.full_name,
+        email: data.email,
+        createdAt: data.created_at,
+      };
+    }
   }
   const users = getAllUsers();
   const found = users.find((u) => u.email.toLowerCase() === normalized);
@@ -211,4 +263,78 @@ export async function findUserByEmail(email: string): Promise<Omit<StoredUser, '
     return publicUser;
   }
   return null;
+}
+
+function hashRefreshToken(raw: string): string {
+  return crypto.createHash('sha256').update(raw).digest('hex');
+}
+
+export async function issueRefreshToken(userId: string): Promise<string | null> {
+  const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (!supabase || !uuidPattern.test(userId)) return null;
+
+  const rawToken = crypto.randomBytes(40).toString('hex');
+  const expiresAt = new Date(Date.now() + REFRESH_TOKEN_DAYS * 24 * 60 * 60 * 1000).toISOString();
+
+  const { error } = await supabase.from('refresh_tokens').insert({
+    user_id: userId,
+    token_hash: hashRefreshToken(rawToken),
+    expires_at: expiresAt,
+  });
+  if (error) {
+    console.warn('[authStore] Refresh token insert failed:', error.message);
+    return null;
+  }
+  return rawToken;
+}
+
+export async function rotateRefreshToken(
+  rawToken: string
+): Promise<{ user: PublicUser; nextRefreshToken: string } | null> {
+  if (!supabase || !rawToken) return null;
+
+  const tokenHash = hashRefreshToken(rawToken);
+  const { data: record, error } = await supabase
+    .from('refresh_tokens')
+    .select('id, user_id, expires_at, revoked_at')
+    .eq('token_hash', tokenHash)
+    .maybeSingle();
+
+  if (error || !record || record.revoked_at || new Date(record.expires_at).getTime() <= Date.now()) {
+    return null;
+  }
+
+  await supabase
+    .from('refresh_tokens')
+    .update({ revoked_at: new Date().toISOString() })
+    .eq('id', record.id);
+
+  const { data: userRow } = await supabase
+    .from('users')
+    .select('id, full_name, email, created_at')
+    .eq('id', record.user_id)
+    .maybeSingle();
+
+  if (!userRow) return null;
+
+  const nextRefreshToken = await issueRefreshToken(userRow.id);
+  if (!nextRefreshToken) return null;
+
+  return {
+    user: {
+      id: userRow.id,
+      name: userRow.full_name,
+      email: userRow.email,
+      createdAt: userRow.created_at,
+    },
+    nextRefreshToken,
+  };
+}
+
+export async function revokeRefreshToken(rawToken?: string): Promise<void> {
+  if (!supabase || !rawToken) return;
+  await supabase
+    .from('refresh_tokens')
+    .update({ revoked_at: new Date().toISOString() })
+    .eq('token_hash', hashRefreshToken(rawToken));
 }
