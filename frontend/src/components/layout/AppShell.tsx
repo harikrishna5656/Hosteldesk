@@ -1,9 +1,11 @@
 import { Link, Outlet, useRouterState, useNavigate } from "@tanstack/react-router";
-import { LayoutDashboard, BedDouble, Users, Wallet, Receipt, Bell, Moon, Sun, Menu, X, LogOut } from "lucide-react";
+import { LayoutDashboard, BedDouble, Users, Wallet, Receipt, Bell, CreditCard, Moon, Sun, Menu, X, LogOut, Play, BookOpen, Headset, Sparkles, ArrowRight } from "lucide-react";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { Toaster } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { useHostel } from "@/lib/hostelContext";
+import { usePlan } from "@/hooks/usePlan";
+import { UpgradeModal } from "@/components/dialogs/UpgradeModal";
 import { getTenantCycleInfo } from "@/lib/rentCycle";
 import { HostelSwitcher } from "./HostelSwitcher";
 import { BrandLogo } from "@/components/brand/BrandLogo";
@@ -19,6 +21,13 @@ const nav = [
   { to: "/payments", label: "Payments", icon: Wallet },
   { to: "/expenses", label: "Expenses", icon: Receipt },
   { to: "/notifications", label: "Alerts", icon: Bell },
+  { to: "/billing", label: "Billing", icon: CreditCard },
+] as const;
+
+const helpNav = [
+  { to: "/getting-started", label: "Getting Started", icon: Play },
+  { to: "/how-to-guides", label: "How-to Guides", icon: BookOpen },
+  { to: "/contact-us", label: "Contact Us", icon: Headset },
 ] as const;
 
 function useDarkMode() {
@@ -48,6 +57,7 @@ export function AppShell() {
   const isRouterPending = useRouterState({ select: (s) => s.status === "pending" });
   const { isAuthenticated, user, logout } = useAuth();
   const { isFetching, isSwitchingHostel, tenants } = useHostel();
+  const { subscription } = usePlan();
   const pendingDuesCount = tenants.filter((t) => {
     if (t.status !== "active") return false;
     const cycle = getTenantCycleInfo(t);
@@ -58,6 +68,7 @@ export function AppShell() {
   const prevPathRef = useRef<string>(path);
 
   const isAuthPage = path === "/login" || path === "/signup";
+  const isPublicPage = isAuthPage || path === "/pricing";
 
   useEffect(() => {
     setMounted(true);
@@ -66,25 +77,36 @@ export function AppShell() {
   useEffect(() => {
     if (prevPathRef.current !== path) {
       prevPathRef.current = path;
-      if (!isAuthPage) {
+      if (!isPublicPage) {
         triggerPageTransition(190);
       }
     }
-  }, [path, isAuthPage, triggerPageTransition]);
+  }, [path, isPublicPage, triggerPageTransition]);
 
   useEffect(() => {
-    if (mounted && !isAuthenticated && !isAuthPage) {
+    if (mounted && !isAuthenticated && !isPublicPage) {
       navigate({ to: "/login" });
     }
-  }, [mounted, isAuthenticated, isAuthPage, navigate]);
+  }, [mounted, isAuthenticated, isPublicPage, navigate]);
 
   if (!mounted) {
-    return isAuthPage ? (
+    return isPublicPage ? (
       <div className="min-h-screen flex items-center justify-center bg-background text-foreground p-4">
         <AuthFormSkeleton />
       </div>
     ) : (
       <AppShellSkeleton />
+    );
+  }
+
+  if (path === "/pricing") {
+    return (
+      <>
+        <Suspense fallback={<RoutePendingSkeleton />}>
+          <Outlet />
+        </Suspense>
+        <Toaster position="top-right" richColors closeButton />
+      </>
     );
   }
 
@@ -118,7 +140,7 @@ export function AppShell() {
       {/* Desktop sidebar - Midnight Black theme with Highlighter Yellow active state */}
       <aside className="hidden lg:flex w-64 shrink-0 flex-col border-r border-[#1F1F1F] bg-[#0B0B0B] text-white sticky top-0 h-screen z-30">
         <Brand />
-        <nav className="flex-1 px-3 py-3 space-y-1">
+        <nav className="flex-1 px-3 py-3 space-y-1 overflow-y-auto">
           {nav.map((item) => {
             const active = path === item.to;
             return (
@@ -136,6 +158,31 @@ export function AppShell() {
               </Link>
             );
           })}
+
+          <div className="pt-4 mt-3 border-t border-[#1F1F1F]">
+            <p className="px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">
+              HELP
+            </p>
+            <div className="space-y-1">
+              {helpNav.map((item) => {
+                const active = path === item.to;
+                return (
+                  <Link
+                    key={item.to}
+                    to={item.to}
+                    className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all ${
+                      active
+                        ? "bg-[#EEFF2E] text-[#0B0B0B] font-semibold shadow-sm"
+                        : "text-[#9CA3AF] hover:bg-[#1C1C1C] hover:text-white"
+                    }`}
+                  >
+                    <item.icon className="h-4.5 w-4.5 shrink-0" size={18} />
+                    {item.label}
+                  </Link>
+                );
+              })}
+            </div>
+          </div>
         </nav>
       </aside>
 
@@ -170,6 +217,30 @@ export function AppShell() {
                   </Link>
                 );
               })}
+
+              <div className="pt-3 mt-2 border-t border-[#1F1F1F]">
+                <p className="px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">
+                  HELP
+                </p>
+                <div className="space-y-1">
+                  {helpNav.map((item) => {
+                    const active = path === item.to;
+                    return (
+                      <Link
+                        key={item.to}
+                        to={item.to}
+                        onClick={() => setMobileOpen(false)}
+                        className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors ${
+                          active ? "bg-[#EEFF2E] text-[#0B0B0B] font-semibold" : "text-[#9CA3AF] hover:bg-[#1C1C1C] hover:text-white"
+                        }`}
+                      >
+                        <item.icon size={18} />
+                        {item.label}
+                      </Link>
+                    );
+                  })}
+                </div>
+              </div>
             </nav>
 
             {/* Mobile user profile & logout footer */}
@@ -221,7 +292,7 @@ export function AppShell() {
             </div>
             <div className="hidden lg:block shrink-0">
               <h2 className="font-display text-lg font-bold text-foreground">
-                {nav.find((n) => n.to === path)?.label ?? "Dashboard"}
+                {nav.find((n) => n.to === path)?.label ?? helpNav.find((n) => n.to === path)?.label ?? "Dashboard"}
               </h2>
               <p className="text-xs text-muted-foreground" suppressHydrationWarning>
                 {new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}
@@ -262,6 +333,22 @@ export function AppShell() {
         </header>
 
         <main className="flex-1 px-4 lg:px-8 py-6 pb-24 lg:pb-8 max-w-7xl w-full mx-auto">
+          {subscription?.status === "trialing" && (
+            <div className="mb-5 rounded-xl border border-[#EEFF2E]/50 bg-[#0B0B0B] text-white px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs shadow-sm">
+              <span className="inline-flex items-center gap-2 font-medium">
+                <Sparkles size={14} className="text-[#EEFF2E] shrink-0" />
+                <span>
+                  <strong className="text-[#EEFF2E]">{subscription.daysLeft} day{subscription.daysLeft === 1 ? "" : "s"} left</strong> in your {subscription.plan.name} trial — enjoy all Starter features up to {subscription.limits.beds} beds.
+                </span>
+              </span>
+              <Link
+                to="/billing"
+                className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-[#EEFF2E] text-[#0B0B0B] font-semibold hover:brightness-95 transition"
+              >
+                Upgrade <ArrowRight size={12} />
+              </Link>
+            </div>
+          )}
           {isPageTransitioning || isRouterPending ? (
             <RoutePendingSkeleton />
           ) : (
@@ -292,6 +379,7 @@ export function AppShell() {
           </div>
         </nav>
       </div>
+      <UpgradeModal />
       <Toaster position="top-right" richColors closeButton />
     </div>
   );

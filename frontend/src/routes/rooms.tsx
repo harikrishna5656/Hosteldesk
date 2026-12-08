@@ -77,15 +77,19 @@ function RoomsPage() {
   }, [filtered]);
 
   const save = async (r: Room) => {
-    if (editing) {
-      await updateRoom(r);
-      toast.success("Room updated");
-    } else {
-      await addRoom(r);
-      toast.success(`Room ${r.number} (${r.type} • ${r.capacity} beds) added`);
+    try {
+      if (editing) {
+        await updateRoom(r);
+        toast.success("Room updated");
+      } else {
+        await addRoom(r);
+        toast.success(`Room ${r.number} (${r.type} • ${r.capacity} beds) added`);
+      }
+      setOpen(false);
+      setEditing(null);
+    } catch (err: any) {
+      toast.error("Unable to save room", { description: err?.message });
     }
-    setOpen(false);
-    setEditing(null);
   };
 
   const remove = (id: string) => {

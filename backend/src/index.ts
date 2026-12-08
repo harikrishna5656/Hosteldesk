@@ -1,6 +1,8 @@
 import 'dotenv/config';
 import express, { Express, Request, Response, NextFunction } from 'express';
 import cors from 'cors';
+import helmet from 'helmet';
+import cookieParser from 'cookie-parser';
 import authRoutes from './routes/auth.js';
 import emailRoutes from './routes/email.js';
 import hostelRoutes from './routes/hostels.js';
@@ -9,31 +11,53 @@ import tenantRoutes from './routes/tenants.js';
 import paymentRoutes from './routes/payments.js';
 import expenseRoutes from './routes/expenses.js';
 import healthRoutes from './routes/health.js';
+import { plansRouter, subscriptionRouter } from './routes/subscriptions.js';
+import webhookRoutes from './routes/webhooks.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { startKeepAliveScheduler } from './services/keepAlive.js';
+import { startEmailRetryWorker } from './services/emailQueue.js';
+import { startSubscriptionLifecycleCron } from './services/subscriptionCron.js';
 
 const app: Express = express();
 const PORT = process.env.PORT || 3001;
 
-// CORS configuration (allow any localhost port for dev + FRONTEND_URL)
+const allowedOrigins = new Set(
+  [
+    'http://localhost:8080',
+    'http://localhost:8081',
+    'http://localhost:3000',
+    'http://localhost:5173',
+    'http://127.0.0.1:8080',
+    'https://hosteldesk-ten.vercel.app',
+    process.env.FRONTEND_URL,
+    ...(process.env.CORS_ORIGINS ? process.env.CORS_ORIGINS.split(',') : []),
+  ]
+    .map((o) => (o || '').trim().replace(/\/+$/, ''))
+    .filter(Boolean)
+);
+
+app.use(helmet());
+app.use(cookieParser());
 app.use(
   cors({
     origin: (origin, callback) => {
-      // Allow requests with no origin (like mobile apps, curl, server-to-server)
       if (!origin) return callback(null, true);
+      const clean = origin.trim().replace(/\/+$/, '');
       if (
-        origin.includes('localhost') ||
-        origin.includes('127.0.0.1') ||
-        origin.includes('vercel.app') ||
-        origin === process.env.FRONTEND_URL
+        allowedOrigins.has(clean) ||
+        /^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(clean) ||
+        /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(clean)
       ) {
         return callback(null, true);
       }
-      return callback(null, true); // Permissive in dev
+      return callback(new Error(`CORS origin denied: ${origin}`));
     },
     credentials: true,
   })
 );
+
+// Raw body parser MUST run before express.json() for Razorpay webhook signature verification
+app.use('/api/webhooks', express.raw({ type: 'application/json' }), webhookRoutes);
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
@@ -59,6 +83,8 @@ app.use('/healthz', healthRoutes);
 
 // Domain Routes
 app.use('/api/auth', authRoutes);
+app.use('/api/plans', plansRouter);
+app.use('/api/subscription', subscriptionRouter);
 app.use('/api/email', emailRoutes);
 app.use('/api/hostels', hostelRoutes);
 app.use('/api/rooms', roomRoutes);
@@ -91,6 +117,8 @@ const server = app.listen(PORT, () => {
   console.log(`   - GET /api/health/ping       (5-minute keep-alive ping)`);
   console.log(`======================================================\n`);
   startKeepAliveScheduler();
+  startEmailRetryWorker();
+  startSubscriptionLifecycleCron();
 });
 
 server.on('error', (err: NodeJS.ErrnoException) => {

@@ -53,6 +53,9 @@ export type Tenant = {
   status: "active" | "checkout-pending" | "left";
   paid: boolean;
   avatar?: string;
+  aadhaarLast4?: string | null;
+  hasAadhaarDocument?: boolean;
+  consentAt?: string | null;
 };
 
 export type Expense = {

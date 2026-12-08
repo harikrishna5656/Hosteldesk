@@ -454,3 +454,56 @@ export async function sendPaymentConfirmation(
     `,
   });
 }
+
+export async function sendSupportRequest(payload: {
+  senderName: string;
+  senderEmail: string;
+  topic: string;
+  branchName: string;
+  subject: string;
+  message: string;
+}): Promise<void> {
+  const transporter = getTransporter();
+  if (!transporter) {
+    throw new Error('Gmail SMTP is not configured on the backend server.');
+  }
+
+  const supportInbox = process.env.SUPPORT_EMAIL || process.env.GMAIL_USER;
+  if (!supportInbox) {
+    throw new Error('Support recipient email is not configured.');
+  }
+
+  await transporter.sendMail({
+    from: `"HostelDesk Support Form" <${process.env.GMAIL_USER}>`,
+    to: supportInbox,
+    replyTo: payload.senderEmail || undefined,
+    subject: `[HostelDesk Support • ${payload.topic}] ${payload.subject}`,
+    html: `
+      <div style="font-family:Inter,system-ui,sans-serif;max-width:560px;margin:auto;background:#fff;border-radius:12px;overflow:hidden;border:1px solid #e5e7eb;">
+        <div style="background:#0B0B0B;padding:24px;">
+          <h1 style="color:#ffffff;margin:0;font-size:18px;">
+            <span style="color:#EEFF2E;">★</span> HostelDesk Support Request
+          </h1>
+          <p style="color:#9CA3AF;margin:4px 0 0;font-size:12px;">Topic: ${escapeHtml(payload.topic)}</p>
+        </div>
+        <div style="padding:22px;">
+          <table style="width:100%;border-collapse:collapse;margin-bottom:16px;border:1px solid #e5e7eb;border-radius:8px;overflow:hidden;">
+            <tr>
+              <td style="padding:9px 12px;background:#f9fafb;color:#6B7280;font-size:12.5px;border-bottom:1px solid #e5e7eb;">Sender</td>
+              <td style="padding:9px 12px;background:#f9fafb;color:#111827;font-size:12.5px;font-weight:600;border-bottom:1px solid #e5e7eb;">${escapeHtml(payload.senderName)} (${escapeHtml(payload.senderEmail || 'N/A')})</td>
+            </tr>
+            <tr>
+              <td style="padding:9px 12px;background:#fff;color:#6B7280;font-size:12.5px;border-bottom:1px solid #e5e7eb;">Hostel Branch</td>
+              <td style="padding:9px 12px;background:#fff;color:#111827;font-size:12.5px;border-bottom:1px solid #e5e7eb;">${escapeHtml(payload.branchName || 'All Hostels')}</td>
+            </tr>
+            <tr>
+              <td style="padding:9px 12px;background:#f9fafb;color:#6B7280;font-size:12.5px;">Subject</td>
+              <td style="padding:9px 12px;background:#f9fafb;color:#111827;font-size:12.5px;font-weight:600;">${escapeHtml(payload.subject)}</td>
+            </tr>
+          </table>
+          <div style="background:#F5F5F0;border:1px solid #e5e7eb;border-radius:8px;padding:14px;font-size:13px;color:#111827;white-space:pre-wrap;line-height:1.6;">${escapeHtml(payload.message)}</div>
+        </div>
+      </div>
+    `,
+  });
+}

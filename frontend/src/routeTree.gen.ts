@@ -10,10 +10,15 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as BillingRouteImport } from './routes/billing'
+import { Route as ContactUsRouteImport } from './routes/contact-us'
 import { Route as ExpensesRouteImport } from './routes/expenses'
+import { Route as GettingStartedRouteImport } from './routes/getting-started'
+import { Route as HowToGuidesRouteImport } from './routes/how-to-guides'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as NotificationsRouteImport } from './routes/notifications'
 import { Route as PaymentsRouteImport } from './routes/payments'
+import { Route as PricingRouteImport } from './routes/pricing'
 import { Route as RoomsRouteImport } from './routes/rooms'
 import { Route as SignupRouteImport } from './routes/signup'
 import { Route as SitemapDotxmlRouteImport } from './routes/sitemap[.]xml'
@@ -24,9 +29,29 @@ const IndexRoute = IndexRouteImport.update({
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const BillingRoute = BillingRouteImport.update({
+  id: '/billing',
+  path: '/billing',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ContactUsRoute = ContactUsRouteImport.update({
+  id: '/contact-us',
+  path: '/contact-us',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ExpensesRoute = ExpensesRouteImport.update({
   id: '/expenses',
   path: '/expenses',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const GettingStartedRoute = GettingStartedRouteImport.update({
+  id: '/getting-started',
+  path: '/getting-started',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const HowToGuidesRoute = HowToGuidesRouteImport.update({
+  id: '/how-to-guides',
+  path: '/how-to-guides',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LoginRoute = LoginRouteImport.update({
@@ -42,6 +67,11 @@ const NotificationsRoute = NotificationsRouteImport.update({
 const PaymentsRoute = PaymentsRouteImport.update({
   id: '/payments',
   path: '/payments',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PricingRoute = PricingRouteImport.update({
+  id: '/pricing',
+  path: '/pricing',
   getParentRoute: () => rootRouteImport,
 } as any)
 const RoomsRoute = RoomsRouteImport.update({
@@ -67,10 +97,15 @@ const TenantsRoute = TenantsRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/billing': typeof BillingRoute
+  '/contact-us': typeof ContactUsRoute
   '/expenses': typeof ExpensesRoute
+  '/getting-started': typeof GettingStartedRoute
+  '/how-to-guides': typeof HowToGuidesRoute
   '/login': typeof LoginRoute
   '/notifications': typeof NotificationsRoute
   '/payments': typeof PaymentsRoute
+  '/pricing': typeof PricingRoute
   '/rooms': typeof RoomsRoute
   '/signup': typeof SignupRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
@@ -78,10 +113,15 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/billing': typeof BillingRoute
+  '/contact-us': typeof ContactUsRoute
   '/expenses': typeof ExpensesRoute
+  '/getting-started': typeof GettingStartedRoute
+  '/how-to-guides': typeof HowToGuidesRoute
   '/login': typeof LoginRoute
   '/notifications': typeof NotificationsRoute
   '/payments': typeof PaymentsRoute
+  '/pricing': typeof PricingRoute
   '/rooms': typeof RoomsRoute
   '/signup': typeof SignupRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
@@ -90,10 +130,15 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/billing': typeof BillingRoute
+  '/contact-us': typeof ContactUsRoute
   '/expenses': typeof ExpensesRoute
+  '/getting-started': typeof GettingStartedRoute
+  '/how-to-guides': typeof HowToGuidesRoute
   '/login': typeof LoginRoute
   '/notifications': typeof NotificationsRoute
   '/payments': typeof PaymentsRoute
+  '/pricing': typeof PricingRoute
   '/rooms': typeof RoomsRoute
   '/signup': typeof SignupRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
@@ -103,10 +148,15 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/billing'
+    | '/contact-us'
     | '/expenses'
+    | '/getting-started'
+    | '/how-to-guides'
     | '/login'
     | '/notifications'
     | '/payments'
+    | '/pricing'
     | '/rooms'
     | '/signup'
     | '/sitemap.xml'
@@ -114,10 +164,15 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/billing'
+    | '/contact-us'
     | '/expenses'
+    | '/getting-started'
+    | '/how-to-guides'
     | '/login'
     | '/notifications'
     | '/payments'
+    | '/pricing'
     | '/rooms'
     | '/signup'
     | '/sitemap.xml'
@@ -125,10 +180,15 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
+    | '/billing'
+    | '/contact-us'
     | '/expenses'
+    | '/getting-started'
+    | '/how-to-guides'
     | '/login'
     | '/notifications'
     | '/payments'
+    | '/pricing'
     | '/rooms'
     | '/signup'
     | '/sitemap.xml'
@@ -137,10 +197,15 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  BillingRoute: typeof BillingRoute
+  ContactUsRoute: typeof ContactUsRoute
   ExpensesRoute: typeof ExpensesRoute
+  GettingStartedRoute: typeof GettingStartedRoute
+  HowToGuidesRoute: typeof HowToGuidesRoute
   LoginRoute: typeof LoginRoute
   NotificationsRoute: typeof NotificationsRoute
   PaymentsRoute: typeof PaymentsRoute
+  PricingRoute: typeof PricingRoute
   RoomsRoute: typeof RoomsRoute
   SignupRoute: typeof SignupRoute
   SitemapDotxmlRoute: typeof SitemapDotxmlRoute
@@ -156,11 +221,39 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/billing': {
+      id: '/billing'
+      path: '/billing'
+      fullPath: '/billing'
+      preLoaderRoute: typeof BillingRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/contact-us': {
+      id: '/contact-us'
+      path: '/contact-us'
+      fullPath: '/contact-us'
+      preLoaderRoute: typeof ContactUsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/expenses': {
       id: '/expenses'
       path: '/expenses'
       fullPath: '/expenses'
       preLoaderRoute: typeof ExpensesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/getting-started': {
+      id: '/getting-started'
+      path: '/getting-started'
+      fullPath: '/getting-started'
+      preLoaderRoute: typeof GettingStartedRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/how-to-guides': {
+      id: '/how-to-guides'
+      path: '/how-to-guides'
+      fullPath: '/how-to-guides'
+      preLoaderRoute: typeof HowToGuidesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/login': {
@@ -182,6 +275,13 @@ declare module '@tanstack/react-router' {
       path: '/payments'
       fullPath: '/payments'
       preLoaderRoute: typeof PaymentsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/pricing': {
+      id: '/pricing'
+      path: '/pricing'
+      fullPath: '/pricing'
+      preLoaderRoute: typeof PricingRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/rooms': {
@@ -217,10 +317,15 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  BillingRoute: BillingRoute,
+  ContactUsRoute: ContactUsRoute,
   ExpensesRoute: ExpensesRoute,
+  GettingStartedRoute: GettingStartedRoute,
+  HowToGuidesRoute: HowToGuidesRoute,
   LoginRoute: LoginRoute,
   NotificationsRoute: NotificationsRoute,
   PaymentsRoute: PaymentsRoute,
+  PricingRoute: PricingRoute,
   RoomsRoute: RoomsRoute,
   SignupRoute: SignupRoute,
   SitemapDotxmlRoute: SitemapDotxmlRoute,
