@@ -5,12 +5,15 @@ export interface AuthUser {
   id?: string;
   name: string;
   email: string;
+  globalRole?: "owner" | "staff";
+  createdAt?: string;
   token?: string;
 }
 
 export interface AuthResult {
   success: boolean;
   error?: string;
+  user?: AuthUser;
 }
 
 interface StoredRegisteredUser {
@@ -27,6 +30,7 @@ interface AuthState {
   login: (email: string, password: string) => Promise<AuthResult>;
   signup: (name: string, email: string, password: string) => Promise<AuthResult>;
   logout: () => void;
+  changePassword: (currentPassword: string, newPassword: string) => Promise<AuthResult>;
 }
 
 const AuthContext = createContext<AuthState | null>(null);
@@ -104,6 +108,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       try {
         const res = await fetch(`${apiUrl}/api/auth/signup`, {
           method: "POST",
+          credentials: "include",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ name: cleanName, email: cleanEmail, password: cleanPass }),
         });
@@ -113,6 +118,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             id: data.user.id,
             name: data.user.name,
             email: data.user.email,
+            globalRole: data.user.globalRole || "owner",
+            createdAt: data.user.createdAt,
             token: data.token,
           };
           if (typeof window !== "undefined") {
@@ -126,7 +133,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             localStorage.removeItem("hostelpms_active_hostel_id");
           }
           setAuth({ isAuthenticated: true, user: sessionUser });
-          return { success: true };
+          return { success: true, user: sessionUser };
         } else {
           return { success: false, error: data.error || "Signup failed on database server." };
         }
@@ -188,6 +195,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       try {
         const res = await fetch(`${apiUrl}/api/auth/login`, {
           method: "POST",
+          credentials: "include",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ email: cleanEmail, password: cleanPass }),
         });
@@ -197,6 +205,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             id: data.user.id,
             name: data.user.name,
             email: data.user.email,
+            globalRole: data.user.globalRole || "owner",
+            createdAt: data.user.createdAt,
             token: data.token,
           };
           if (typeof window !== "undefined") {
@@ -210,7 +220,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             localStorage.removeItem("hostelpms_active_hostel_id");
           }
           setAuth({ isAuthenticated: true, user: sessionUser });
-          return { success: true };
+          return { success: true, user: sessionUser };
         } else {
           return { success: false, error: data.error || "Authentication failed." };
         }
@@ -256,6 +266,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const logout = useCallback(() => {
+    const apiUrl = getApiUrl();
+    if (apiUrl) {
+      fetch(`${apiUrl}/api/auth/logout`, { method: "POST", credentials: "include" }).catch(() => null);
+    }
     if (typeof window !== "undefined") {
       localStorage.removeItem(SESSION_STORAGE_KEY);
       localStorage.removeItem("hostelhub_auth");
@@ -269,8 +283,35 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setAuth({ isAuthenticated: false, user: null });
   }, []);
 
+  const changePassword = useCallback(
+    async (currentPassword: string, newPassword: string): Promise<AuthResult> => {
+      const apiUrl = getApiUrl();
+      if (!apiUrl || !auth.user?.token) {
+        return { success: false, error: "You must be signed in to update your password." };
+      }
+      try {
+        const res = await fetch(`${apiUrl}/api/auth/change-password`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${auth.user.token}`,
+          },
+          body: JSON.stringify({ currentPassword, newPassword }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          return { success: false, error: data.error || "Password update failed" };
+        }
+        return { success: true };
+      } catch {
+        return { success: false, error: "Network error while updating password." };
+      }
+    },
+    [auth.user?.token]
+  );
+
   return (
-    <AuthContext.Provider value={{ ...auth, login, signup, logout }}>
+    <AuthContext.Provider value={{ ...auth, login, signup, logout, changePassword }}>
       {children}
     </AuthContext.Provider>
   );

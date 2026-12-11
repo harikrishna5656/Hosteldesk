@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express';
 import PDFDocument from 'pdfkit';
 import { z } from 'zod';
 import { supabase } from '../db/supabase.js';
-import { authMiddleware } from '../middleware/auth.js';
+import { authMiddleware, requireOwnerRole } from '../middleware/auth.js';
 import { validateBody } from '../middleware/validate.js';
 import { isUUID } from '../utils/uuid.js';
 import {
@@ -55,8 +55,8 @@ plansRouter.get('/', async (_req: Request, res: Response): Promise<void> => {
   }
 });
 
-// Protected routes below
-subscriptionRouter.use(authMiddleware);
+// Protected owner-only billing routes below
+subscriptionRouter.use(authMiddleware, requireOwnerRole);
 
 // GET /api/subscription
 subscriptionRouter.get('/', async (req: Request, res: Response): Promise<void> => {

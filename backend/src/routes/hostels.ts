@@ -1,8 +1,9 @@
 import { Router, Request, Response } from 'express';
 import crypto from 'crypto';
 import { supabase } from '../db/supabase.js';
-import { authMiddleware } from '../middleware/auth.js';
+import { authMiddleware, requireOwnerRole } from '../middleware/auth.js';
 import { enforceLimit } from '../middleware/planGuard.js';
+import { getUserHostelIds } from '../utils/hostelScope.js';
 import { isUUID } from '../utils/uuid.js';
 import { Hostel, HostelPortfolioSummary } from '../types/hostel.js';
 
@@ -38,7 +39,7 @@ function formatHostel(h: any) {
 }
 
 // 1. Get Portfolio Aggregated Summary (all hostels for owner)
-router.get('/portfolio/summary', async (req: Request, res: Response): Promise<void> => {
+router.get('/portfolio/summary', requireOwnerRole, async (req: Request, res: Response): Promise<void> => {
   try {
     const userId = req.user?.id;
 
@@ -145,10 +146,16 @@ router.get('/', async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
+    const accessibleIds = await getUserHostelIds(userId);
+    if (accessibleIds.length === 0) {
+      res.json([]);
+      return;
+    }
+
     const { data, error } = await supabase
       .from('hostels')
       .select('*')
-      .eq('owner_id', userId)
+      .in('id', accessibleIds)
       .order('created_at', { ascending: true });
 
     if (error) throw error;
@@ -160,7 +167,7 @@ router.get('/', async (req: Request, res: Response): Promise<void> => {
 });
 
 // 3. Create a new hostel branch for authenticated user
-router.post('/', enforceLimit('hostels', () => 1), async (req: Request, res: Response): Promise<void> => {
+router.post('/', requireOwnerRole, enforceLimit('hostels', () => 1), async (req: Request, res: Response): Promise<void> => {
   try {
     const userId = req.user?.id;
     if (!userId) {
@@ -296,7 +303,7 @@ router.get('/:id', async (req: Request, res: Response): Promise<void> => {
 });
 
 // 5. Update a hostel branch (scoped to owner)
-router.put('/:id', async (req: Request, res: Response): Promise<void> => {
+router.put('/:id', requireOwnerRole, async (req: Request, res: Response): Promise<void> => {
   try {
     const { id } = req.params;
     const userId = req.user?.id;
@@ -370,7 +377,7 @@ router.put('/:id', async (req: Request, res: Response): Promise<void> => {
 });
 
 // 6. Delete a hostel branch (scoped to owner)
-router.delete('/:id', async (req: Request, res: Response): Promise<void> => {
+router.delete('/:id', requireOwnerRole, async (req: Request, res: Response): Promise<void> => {
   try {
     const { id } = req.params;
     const userId = req.user?.id;

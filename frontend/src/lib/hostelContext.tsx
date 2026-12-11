@@ -214,34 +214,40 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
 
     const fetchAllCollections = async () => {
       const headers = { Authorization: `Bearer ${user.token}` };
-      return Promise.all([
+      const isStaff = user.globalRole === "staff";
+      const baseRequests = [
         fetch(`${API_URL}/api/hostels`, { headers }),
         fetch(`${API_URL}/api/rooms`, { headers }),
         fetch(`${API_URL}/api/tenants`, { headers }),
-        fetch(`${API_URL}/api/payments`, { headers }),
-        fetch(`${API_URL}/api/expenses`, { headers }),
-      ]);
+      ];
+      if (!isStaff) {
+        baseRequests.push(
+          fetch(`${API_URL}/api/payments`, { headers }),
+          fetch(`${API_URL}/api/expenses`, { headers })
+        );
+      }
+      return Promise.all(baseRequests);
     };
 
     const applyFetchedResponses = async (responses: Response[]) => {
       const [hRes, rRes, tRes, pRes, eRes] = responses;
-      if (hRes.ok) {
+      if (hRes?.ok) {
         const hData = await hRes.json();
         if (Array.isArray(hData)) setHostels(hData);
       }
-      if (rRes.ok) {
+      if (rRes?.ok) {
         const rData = await rRes.json();
         if (Array.isArray(rData)) setRoomsList(rData);
       }
-      if (tRes.ok) {
+      if (tRes?.ok) {
         const tData = await tRes.json();
         if (Array.isArray(tData)) setTenantsList(tData);
       }
-      if (pRes.ok) {
+      if (pRes?.ok) {
         const pData = await pRes.json();
         if (Array.isArray(pData)) setPaymentsList(pData);
       }
-      if (eRes.ok) {
+      if (eRes?.ok) {
         const eData = await eRes.json();
         if (Array.isArray(eData)) setExpensesList(eData);
       }
@@ -403,6 +409,7 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
             const saved = await res.json();
             setHostels((prev) => [...prev.filter((h) => h.id !== newHostel.id), saved]);
             setActiveHostelIdState(saved.id);
+            if (typeof window !== "undefined") window.dispatchEvent(new Event("hosteldesk:usage-changed"));
           } else {
             const errData = await res.json().catch(() => ({}));
             emitPlanLimitIf402(res.status, errData);
@@ -440,6 +447,7 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
           if (res.ok) {
             const saved = await res.json();
             setRoomsList((prev) => [...prev.filter((r) => r.id !== tempId), saved]);
+            if (typeof window !== "undefined") window.dispatchEvent(new Event("hosteldesk:usage-changed"));
           } else {
             const errData = await res.json().catch(() => ({}));
             emitPlanLimitIf402(res.status, errData);
@@ -482,6 +490,7 @@ export function HostelProvider({ children }: { children: React.ReactNode }) {
           const created: Room[] = Array.isArray(data.created) ? data.created : [];
           if (created.length > 0) {
             setRoomsList((prev) => [...prev, ...created]);
+            if (typeof window !== "undefined") window.dispatchEvent(new Event("hosteldesk:usage-changed"));
           }
           return {
             createdCount: created.length,

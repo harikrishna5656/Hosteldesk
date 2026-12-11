@@ -61,6 +61,7 @@ export const Route = createFileRoute("/tenants")({
 
 function TenantsPage() {
   const { user } = useAuth();
+  const isStaff = user?.globalRole === "staff";
   const {
     tenants,
     allRooms,
@@ -384,12 +385,14 @@ function TenantsPage() {
               <span>Floor Grouping:</span>
               <span className="font-bold">{groupByFloor ? "ON" : "OFF"}</span>
             </button>
-            <button
-              onClick={() => setShowCheckIn(true)}
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#EEFF2E] px-4 py-2 text-sm font-semibold text-[#0B0B0B] hover:brightness-95 active:scale-[0.98] transition shadow-sm"
-            >
-              <LogIn size={16} /> New check-in
-            </button>
+            {!isStaff && (
+              <button
+                onClick={() => setShowCheckIn(true)}
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#EEFF2E] px-4 py-2 text-sm font-semibold text-[#0B0B0B] hover:brightness-95 active:scale-[0.98] transition shadow-sm"
+              >
+                <LogIn size={16} /> New check-in
+              </button>
+            )}
           </div>
         </div>
 
@@ -470,6 +473,7 @@ function TenantsPage() {
                     key={t.id}
                     tenant={t}
                     floor={floor}
+                    readOnly={isStaff}
                     onClick={() => setActive(t)}
                     onRemind={() => sendReminder(t)}
                     onCheckOut={() => setCheckingOutTenant(t)}
@@ -489,6 +493,7 @@ function TenantsPage() {
               key={t.id}
               tenant={t}
               floor={getTenantFloor(t)}
+              readOnly={isStaff}
               onClick={() => setActive(t)}
               onRemind={() => sendReminder(t)}
               onCheckOut={() => setCheckingOutTenant(t)}
@@ -504,6 +509,7 @@ function TenantsPage() {
         <TenantDrawer
           tenant={active}
           floor={getTenantFloor(active)}
+          readOnly={isStaff}
           onClose={() => setActive(null)}
           onCheckOut={() => setCheckingOutTenant(active)}
           onRemind={() => sendReminder(active)}
@@ -554,6 +560,7 @@ function TenantsPage() {
 function TenantCard({
   tenant,
   floor,
+  readOnly,
   onClick,
   onRemind,
   onCheckOut,
@@ -562,6 +569,7 @@ function TenantCard({
 }: {
   tenant: Tenant;
   floor: number;
+  readOnly?: boolean;
   onClick: () => void;
   onRemind: () => void;
   onCheckOut: () => void;
@@ -656,7 +664,7 @@ function TenantCard({
               <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-emerald-500/10 text-[#16A34A] border border-emerald-500/20">
                 Paid
               </span>
-            ) : (
+            ) : !readOnly ? (
               <button
                 onClick={(e) => {
                   e.stopPropagation();
@@ -666,56 +674,62 @@ function TenantCard({
               >
                 <IndianRupee size={12} /> Collect Rent
               </button>
+            ) : (
+              <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-amber-500/10 text-[#D97706] border border-amber-500/20">
+                Due
+              </span>
             )}
           </div>
         </div>
 
         {/* Action Button Row: Direct Check Out button + Reminder button + Delete */}
-        <div className="flex items-center gap-1.5 pt-1">
-          {/* Reminder button */}
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              onRemind();
-            }}
-            title={tenant.remindersSent ? `Sent ${tenant.remindersSent} reminder(s)` : "Send rent reminder"}
-            className="flex-1 inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-foreground px-2.5 py-1.5 rounded-xl bg-muted hover:bg-muted/80 border border-border transition-colors"
-          >
-            <BellRing size={12} />
-            <span>Remind</span>
-            {tenant.remindersSent ? (
-              <span className="text-[10px] px-1 py-0.2 rounded bg-background border border-border text-muted-foreground">
-                {tenant.remindersSent}x
-              </span>
-            ) : null}
-          </button>
-
-          {/* Direct Check out Button on Card (Requirement #3) */}
-          {tenant.status !== "left" && (
+        {!readOnly && (
+          <div className="flex items-center gap-1.5 pt-1">
+            {/* Reminder button */}
             <button
               onClick={(e) => {
                 e.stopPropagation();
-                onCheckOut();
+                onRemind();
               }}
-              title="Check out & vacate resident"
-              className="inline-flex items-center justify-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-xl bg-amber-500/10 text-[#D97706] hover:bg-amber-500/20 border border-amber-500/30 transition-colors"
+              title={tenant.remindersSent ? `Sent ${tenant.remindersSent} reminder(s)` : "Send rent reminder"}
+              className="flex-1 inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-foreground px-2.5 py-1.5 rounded-xl bg-muted hover:bg-muted/80 border border-border transition-colors"
             >
-              <LogOut size={12} /> Check out
+              <BellRing size={12} />
+              <span>Remind</span>
+              {tenant.remindersSent ? (
+                <span className="text-[10px] px-1 py-0.2 rounded bg-background border border-border text-muted-foreground">
+                  {tenant.remindersSent}x
+                </span>
+              ) : null}
             </button>
-          )}
 
-          {/* Delete Button */}
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              onDelete();
-            }}
-            title={`Delete resident ${tenant.name}`}
-            className="p-1.5 rounded-xl border border-destructive/20 text-destructive hover:bg-destructive/10 transition-colors"
-          >
-            <Trash2 size={14} />
-          </button>
-        </div>
+            {/* Direct Check out Button on Card (Requirement #3) */}
+            {tenant.status !== "left" && (
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onCheckOut();
+                }}
+                title="Check out & vacate resident"
+                className="inline-flex items-center justify-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-xl bg-amber-500/10 text-[#D97706] hover:bg-amber-500/20 border border-amber-500/30 transition-colors"
+              >
+                <LogOut size={12} /> Check out
+              </button>
+            )}
+
+            {/* Delete Button */}
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                onDelete();
+              }}
+              title={`Delete resident ${tenant.name}`}
+              className="p-1.5 rounded-xl border border-destructive/20 text-destructive hover:bg-destructive/10 transition-colors"
+            >
+              <Trash2 size={14} />
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -724,6 +738,7 @@ function TenantCard({
 function TenantDrawer({
   tenant,
   floor,
+  readOnly,
   onClose,
   onCheckOut,
   onRemind,
@@ -735,6 +750,7 @@ function TenantDrawer({
 }: {
   tenant: Tenant;
   floor: number;
+  readOnly?: boolean;
   onClose: () => void;
   onCheckOut: () => void;
   onRemind: () => void;
@@ -842,43 +858,46 @@ function TenantDrawer({
             />
           </div>
 
-          <div className="mt-6">
-            <h4 className="font-semibold text-xs uppercase tracking-wider text-muted-foreground mb-2">ID proof on file</h4>
-            <div className="rounded-xl border border-dashed border-border p-4 text-center text-xs text-muted-foreground bg-muted/20 space-y-2">
-              <p className="font-mono font-medium text-foreground">
-                {tenant.aadhaarLast4 ? `XXXX XXXX ${tenant.aadhaarLast4}` : "Aadhaar on record"}
-              </p>
-              <p className="text-[11px] text-emerald-600 flex items-center justify-center gap-1">
-                <ShieldCheck size={13} />
-                {tenant.hasAadhaarDocument ? "Stored in Private S3 Bucket" : "Last-4 masked verification"}
-              </p>
-              {(tenant.hasAadhaarDocument || tenant.aadhaarLast4) && (
-                <div className="flex items-center justify-center gap-2 pt-1">
-                  {tenant.hasAadhaarDocument && (
+          {!readOnly && (
+            <div className="mt-6">
+              <h4 className="font-semibold text-xs uppercase tracking-wider text-muted-foreground mb-2">ID proof on file</h4>
+              <div className="rounded-xl border border-dashed border-border p-4 text-center text-xs text-muted-foreground bg-muted/20 space-y-2">
+                <p className="font-mono font-medium text-foreground">
+                  {tenant.aadhaarLast4 ? `XXXX XXXX ${tenant.aadhaarLast4}` : "Aadhaar on record"}
+                </p>
+                <p className="text-[11px] text-emerald-600 flex items-center justify-center gap-1">
+                  <ShieldCheck size={13} />
+                  {tenant.hasAadhaarDocument ? "Stored in Private S3 Bucket" : "Last-4 masked verification"}
+                </p>
+                {(tenant.hasAadhaarDocument || tenant.aadhaarLast4) && (
+                  <div className="flex items-center justify-center gap-2 pt-1">
+                    {tenant.hasAadhaarDocument && (
+                      <button
+                        type="button"
+                        onClick={handleOpenAadhaar}
+                        disabled={loadingDoc}
+                        className="px-3 py-1.5 rounded-lg bg-card border border-border text-[11px] font-semibold text-foreground hover:bg-muted transition"
+                      >
+                        {loadingDoc ? "Signing…" : "View ID (5m Link)"}
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={handleOpenAadhaar}
-                      disabled={loadingDoc}
-                      className="px-3 py-1.5 rounded-lg bg-card border border-border text-[11px] font-semibold text-foreground hover:bg-muted transition"
+                      onClick={handleDeleteAadhaar}
+                      disabled={deletingDoc}
+                      className="px-3 py-1.5 rounded-lg border border-destructive/25 text-[11px] font-semibold text-destructive hover:bg-destructive/10 transition"
                     >
-                      {loadingDoc ? "Signing…" : "View ID (5m Link)"}
+                      {deletingDoc ? "Deleting…" : "Wipe ID Data"}
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={handleDeleteAadhaar}
-                    disabled={deletingDoc}
-                    className="px-3 py-1.5 rounded-lg border border-destructive/25 text-[11px] font-semibold text-destructive hover:bg-destructive/10 transition"
-                  >
-                    {deletingDoc ? "Deleting…" : "Wipe ID Data"}
-                  </button>
-                </div>
-              )}
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
-        <div className="mt-8 pt-4 border-t border-border space-y-2">
+        {!readOnly && (
+          <div className="mt-8 pt-4 border-t border-border space-y-2">
           {tenant.status !== "left" && (
             <div className="space-y-2">
               <div className="flex gap-2.5">
@@ -928,6 +947,7 @@ function TenantDrawer({
             <Trash2 size={14} /> Delete resident record
           </button>
         </div>
+        )}
       </div>
     </div>
   );

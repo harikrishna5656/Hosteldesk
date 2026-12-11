@@ -82,6 +82,7 @@ interface PlanContextValue {
     bedsPerAddon: number;
   };
   isLoading: boolean;
+  planError: string | null;
   hasFeature: (key: string) => boolean;
   limits: { beds: number; hostels: number; staff: number };
   usage: { beds: number; hostels: number; staff: number };
@@ -104,6 +105,7 @@ export function PlanProvider({ children }: { children: React.ReactNode }) {
   const [gstPercent, setGstPercent] = useState<number>(18);
   const [extraPropertyAddon, setExtraPropertyAddon] = useState(DEFAULT_ADDON);
   const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [planError, setPlanError] = useState<string | null>(null);
   const [upgradePrompt, setUpgradePrompt] = useState<PlanLimitDetail | null>(null);
 
   const fetchPlans = useCallback(async () => {
@@ -115,12 +117,17 @@ export function PlanProvider({ children }: { children: React.ReactNode }) {
         if (Array.isArray(data?.plans)) setPlans(data.plans);
         if (typeof data?.gstPercent === "number") setGstPercent(data.gstPercent);
         if (data?.extraPropertyAddon) setExtraPropertyAddon(data.extraPropertyAddon);
+        setPlanError(null);
+      } else {
+        setPlanError(`Billing endpoints are not active on ${API_URL} (HTTP ${res.status}).`);
       }
-    } catch {}
+    } catch {
+      setPlanError(`Unable to reach backend billing API at ${API_URL}.`);
+    }
   }, []);
 
   const refreshSubscription = useCallback(async () => {
-    if (!API_URL || !isAuthenticated || !user?.token) {
+    if (!API_URL || !isAuthenticated || !user?.token || user.globalRole === "staff") {
       setSubscription(null);
       return;
     }
@@ -132,11 +139,16 @@ export function PlanProvider({ children }: { children: React.ReactNode }) {
       if (res.ok) {
         const data = await res.json();
         setSubscription(data);
+        setPlanError(null);
+      } else if (res.status !== 403) {
+        setPlanError(`Subscription API returned HTTP ${res.status} on ${API_URL}.`);
       }
-    } catch {} finally {
+    } catch {
+      setPlanError(`Unable to reach subscription API at ${API_URL}.`);
+    } finally {
       setIsLoading(false);
     }
-  }, [isAuthenticated, user?.token]);
+  }, [isAuthenticated, user?.token, user?.globalRole]);
 
   useEffect(() => {
     void fetchPlans();
@@ -154,9 +166,16 @@ export function PlanProvider({ children }: { children: React.ReactNode }) {
         setUpgradePrompt(custom.detail);
       }
     };
+    const onUsageChanged = () => {
+      void refreshSubscription();
+    };
     window.addEventListener(PLAN_LIMIT_EVENT, onLimit);
-    return () => window.removeEventListener(PLAN_LIMIT_EVENT, onLimit);
-  }, []);
+    window.addEventListener("hosteldesk:usage-changed", onUsageChanged);
+    return () => {
+      window.removeEventListener(PLAN_LIMIT_EVENT, onLimit);
+      window.removeEventListener("hosteldesk:usage-changed", onUsageChanged);
+    };
+  }, [refreshSubscription]);
 
   const hasFeature = useCallback(
     (key: string): boolean => {
@@ -182,6 +201,7 @@ export function PlanProvider({ children }: { children: React.ReactNode }) {
         gstPercent,
         extraPropertyAddon,
         isLoading,
+        planError,
         hasFeature,
         limits: subscription?.limits || DEFAULT_LIMITS,
         usage: subscription?.usage || DEFAULT_USAGE,

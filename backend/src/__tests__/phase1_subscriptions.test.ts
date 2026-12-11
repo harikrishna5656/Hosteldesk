@@ -18,7 +18,14 @@ import { authMiddleware } from '../middleware/auth.js';
 import { plansRouter, subscriptionRouter } from '../routes/subscriptions.js';
 import webhookRoutes from '../routes/webhooks.js';
 
-describe('Phase 1 Subscription Module Suite', () => {
+const hasLiveSupabase = Boolean(
+  process.env.SUPABASE_URL &&
+    process.env.SUPABASE_SERVICE_ROLE_KEY &&
+    !process.env.SUPABASE_URL.includes('placeholder') &&
+    !process.env.SUPABASE_URL.includes('your-project')
+);
+
+describe.skipIf(!hasLiveSupabase)('Phase 1 Subscription Module Suite', () => {
   const ts = Date.now();
   let ownerAId = '';
   let ownerBId = '';

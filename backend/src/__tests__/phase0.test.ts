@@ -14,7 +14,14 @@ import {
   deleteIdProof,
 } from '../services/storage.js';
 
-describe('Phase 0 Hardening Suite', () => {
+const hasLiveSupabase = Boolean(
+  process.env.SUPABASE_URL &&
+    process.env.SUPABASE_SERVICE_ROLE_KEY &&
+    !process.env.SUPABASE_URL.includes('placeholder') &&
+    !process.env.SUPABASE_URL.includes('your-project')
+);
+
+describe.skipIf(!hasLiveSupabase)('Phase 0 Hardening Suite', () => {
   const ts = Date.now();
   let ownerAId = '';
   let ownerBId = '';

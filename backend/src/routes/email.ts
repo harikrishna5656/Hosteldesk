@@ -7,7 +7,7 @@ import {
   sendSupportRequest,
 } from '../services/email.js';
 import nodemailer from 'nodemailer';
-import { authMiddleware } from '../middleware/auth.js';
+import { authMiddleware, requireOwnerRole } from '../middleware/auth.js';
 import { requireFeature } from '../middleware/planGuard.js';
 import { supabase } from '../db/supabase.js';
 import { getUserHostelIds } from '../utils/hostelScope.js';
@@ -81,10 +81,11 @@ router.post('/test', async (req: Request, res: Response): Promise<void> => {
   }
 });
 
-// Send rent reminder email (Starter+ feature gated)
+// Send rent reminder email (Starter+ feature gated, Owner-only)
 router.post(
   '/rent-reminder',
   authMiddleware,
+  requireOwnerRole,
   requireFeature('email_reminders'),
   async (req: Request, res: Response): Promise<void> => {
   try {
@@ -140,7 +141,7 @@ router.post('/payment-confirmation', async (req: Request, res: Response): Promis
 });
 
 // Send or resend check-in welcome email for an owned tenant
-router.post('/checkin-welcome', authMiddleware, async (req: Request, res: Response): Promise<void> => {
+router.post('/checkin-welcome', authMiddleware, requireOwnerRole, async (req: Request, res: Response): Promise<void> => {
   try {
     const userId = req.user?.id;
     if (!userId) {

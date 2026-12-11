@@ -14,6 +14,7 @@ import {
 import { useSectionTransition } from "@/hooks/use-section-transition";
 import { type Room, formatINR, formatSharingLabel, sharingCountToType } from "@/lib/mockData";
 import { useHostel } from "@/lib/hostelContext";
+import { useAuth } from "@/lib/auth";
 import { AddHostelDialog } from "@/components/dialogs/AddHostelDialog";
 
 const RoomsCalendarView = lazy(() => import("@/components/rooms/RoomsCalendarView"));
@@ -26,6 +27,8 @@ export const Route = createFileRoute("/rooms")({
 });
 
 function RoomsPage() {
+  const { user } = useAuth();
+  const isStaff = user?.globalRole === "staff";
   const {
     rooms,
     addRoom,
@@ -139,20 +142,22 @@ function RoomsPage() {
         title="Room management"
         subtitle={`${rooms.length} rooms across ${new Set(rooms.map(r => r.floor)).size} floors (${isPortfolioView ? "All Hostels" : activeHostel?.name ?? "Selected Hostel"})`}
         action={
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              onClick={() => setShowBulkAdd(true)}
-              className="inline-flex items-center gap-2 rounded-xl border border-border bg-card px-4 py-2.5 text-sm font-semibold text-foreground shadow-sm hover:bg-muted active:scale-[0.98] transition-all"
-            >
-              <Layers size={16} /> Add Multiple Rooms
-            </button>
-            <button
-              onClick={() => { setEditing(null); setOpen(true); }}
-              className="inline-flex items-center gap-2 rounded-xl bg-[#EEFF2E] text-[#0B0B0B] font-semibold px-4 py-2.5 text-sm shadow-sm hover:brightness-95 active:scale-[0.98] transition-all"
-            >
-              <Plus size={16} /> Add Single Room
-            </button>
-          </div>
+          !isStaff ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                onClick={() => setShowBulkAdd(true)}
+                className="inline-flex items-center gap-2 rounded-xl border border-border bg-card px-4 py-2.5 text-sm font-semibold text-foreground shadow-sm hover:bg-muted active:scale-[0.98] transition-all"
+              >
+                <Layers size={16} /> Add Multiple Rooms
+              </button>
+              <button
+                onClick={() => { setEditing(null); setOpen(true); }}
+                className="inline-flex items-center gap-2 rounded-xl bg-[#EEFF2E] text-[#0B0B0B] font-semibold px-4 py-2.5 text-sm shadow-sm hover:brightness-95 active:scale-[0.98] transition-all"
+              >
+                <Plus size={16} /> Add Single Room
+              </button>
+            </div>
+          ) : undefined
         }
       />
 
@@ -316,6 +321,7 @@ function RoomsPage() {
                         <RoomCard
                           key={r.id}
                           room={r}
+                          readOnly={isStaff}
                           canDelete={deleteCheck.allowed}
                           deleteReason={deleteCheck.reason}
                           onEdit={() => { setEditing(r); setOpen(true); }}
@@ -337,6 +343,7 @@ function RoomsPage() {
                 <RoomCard
                   key={r.id}
                   room={r}
+                  readOnly={isStaff}
                   canDelete={deleteCheck.allowed}
                   deleteReason={deleteCheck.reason}
                   onEdit={() => { setEditing(r); setOpen(true); }}
@@ -365,12 +372,14 @@ function RoomsPage() {
 
 function RoomCard({
   room,
+  readOnly,
   canDelete,
   deleteReason,
   onEdit,
   onDelete,
 }: {
   room: Room;
+  readOnly?: boolean;
   canDelete: boolean;
   deleteReason?: string;
   onEdit: () => void;
@@ -453,24 +462,26 @@ function RoomCard({
         </div>
       </div>
 
-      <div className="mt-4 pt-3 border-t border-border flex gap-2">
-        <button
-          onClick={onEdit}
-          className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-border px-3 py-1.5 text-xs font-semibold hover:bg-muted text-foreground transition-colors"
-        >
-          <Pencil size={12} /> Edit
-        </button>
-        <button
-          onClick={handleDeleteClick}
-          title={canDelete ? "Delete room" : deleteReason}
-          className={`inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors ${canDelete
-            ? "border-destructive/20 text-destructive hover:bg-destructive/10"
-            : "border-border text-muted-foreground/60 hover:border-destructive/40 hover:text-destructive cursor-pointer"
-            }`}
-        >
-          <Trash2 size={12} />
-        </button>
-      </div>
+      {!readOnly && (
+        <div className="mt-4 pt-3 border-t border-border flex gap-2">
+          <button
+            onClick={onEdit}
+            className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-border px-3 py-1.5 text-xs font-semibold hover:bg-muted text-foreground transition-colors"
+          >
+            <Pencil size={12} /> Edit
+          </button>
+          <button
+            onClick={handleDeleteClick}
+            title={canDelete ? "Delete room" : deleteReason}
+            className={`inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors ${canDelete
+              ? "border-destructive/20 text-destructive hover:bg-destructive/10"
+              : "border-border text-muted-foreground/60 hover:border-destructive/40 hover:text-destructive cursor-pointer"
+              }`}
+          >
+            <Trash2 size={12} />
+          </button>
+        </div>
+      )}
     </div>
   );
 }

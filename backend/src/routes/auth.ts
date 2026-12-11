@@ -6,6 +6,7 @@ import { authMiddleware } from '../middleware/auth.js';
 import { validateBody } from '../middleware/validate.js';
 import {
   AuthError,
+  changeUserPassword,
   issueRefreshToken,
   registerUser,
   revokeRefreshToken,
@@ -48,8 +49,22 @@ function setRefreshCookie(res: Response, token: string): void {
   });
 }
 
-function signAccessToken(user: { id: string; email: string; name: string }): string {
-  return jwt.sign(user, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN } as jwt.SignOptions);
+function signAccessToken(user: {
+  id: string;
+  email: string;
+  name: string;
+  globalRole?: 'owner' | 'staff';
+}): string {
+  return jwt.sign(
+    {
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      global_role: user.globalRole || 'owner',
+    },
+    JWT_SECRET,
+    { expiresIn: JWT_EXPIRES_IN } as jwt.SignOptions
+  );
 }
 
 router.get('/me', authMiddleware, (req: Request, res: Response) => {
@@ -139,5 +154,34 @@ router.post('/logout', async (req: Request, res: Response): Promise<void> => {
   res.clearCookie(REFRESH_COOKIE_NAME, { path: '/api/auth' });
   res.json({ success: true });
 });
+
+const changePasswordSchema = z.object({
+  currentPassword: z.string().min(1, 'Current password is required'),
+  newPassword: z.string().min(6, 'New password must be at least 6 characters'),
+});
+
+router.post(
+  '/change-password',
+  authMiddleware,
+  validateBody(changePasswordSchema),
+  async (req: Request, res: Response): Promise<void> => {
+    try {
+      const userId = req.user?.id;
+      if (!userId) {
+        res.status(401).json({ error: 'Unauthorized', code: 'UNAUTHORIZED' });
+        return;
+      }
+      const { currentPassword, newPassword } = req.body as z.infer<typeof changePasswordSchema>;
+      await changeUserPassword(userId, currentPassword, newPassword);
+      res.json({ success: true, message: 'Password updated successfully' });
+    } catch (err: any) {
+      if (err instanceof AuthError) {
+        res.status(err.status).json({ error: err.message, code: err.code });
+        return;
+      }
+      res.status(500).json({ error: err?.message || 'Failed to update password', code: 'PASSWORD_ERROR' });
+    }
+  }
+);
 
 export default router;

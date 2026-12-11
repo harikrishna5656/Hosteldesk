@@ -1,11 +1,12 @@
 import { Link, Outlet, useRouterState, useNavigate } from "@tanstack/react-router";
-import { LayoutDashboard, BedDouble, Users, Wallet, Receipt, Bell, CreditCard, Moon, Sun, Menu, X, LogOut, Play, BookOpen, Headset, Sparkles, ArrowRight } from "lucide-react";
+import { LayoutDashboard, BedDouble, Users, Wallet, Receipt, Bell, CreditCard, UserCog, Moon, Sun, Menu, X, LogOut, Play, BookOpen, Headset, Sparkles, ArrowRight } from "lucide-react";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { Toaster } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { useHostel } from "@/lib/hostelContext";
 import { usePlan } from "@/hooks/usePlan";
 import { UpgradeModal } from "@/components/dialogs/UpgradeModal";
+import { ProfileDialog } from "@/components/dialogs/ProfileDialog";
 import { getTenantCycleInfo } from "@/lib/rentCycle";
 import { HostelSwitcher } from "./HostelSwitcher";
 import { BrandLogo } from "@/components/brand/BrandLogo";
@@ -14,14 +15,20 @@ import { AppShellSkeleton, AuthFormSkeleton, RoutePendingSkeleton } from "@/comp
 import { useSectionTransition } from "@/hooks/use-section-transition";
 
 
-const nav = [
+const ownerNav = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard },
   { to: "/rooms", label: "Rooms", icon: BedDouble },
   { to: "/tenants", label: "Tenants", icon: Users },
   { to: "/payments", label: "Payments", icon: Wallet },
   { to: "/expenses", label: "Expenses", icon: Receipt },
   { to: "/notifications", label: "Alerts", icon: Bell },
+  { to: "/staff", label: "Staff", icon: UserCog },
   { to: "/billing", label: "Billing", icon: CreditCard },
+] as const;
+
+const staffNav = [
+  { to: "/rooms", label: "Rooms", icon: BedDouble },
+  { to: "/tenants", label: "Tenants", icon: Users },
 ] as const;
 
 const helpNav = [
@@ -29,6 +36,8 @@ const helpNav = [
   { to: "/how-to-guides", label: "How-to Guides", icon: BookOpen },
   { to: "/contact-us", label: "Contact Us", icon: Headset },
 ] as const;
+
+const STAFF_ALLOWED_PATHS = new Set(["/rooms", "/tenants", "/how-to-guides", "/contact-us", "/login", "/signup", "/pricing"]);
 
 function useDarkMode() {
   const [dark, setDark] = useState(false);
@@ -51,18 +60,24 @@ function useDarkMode() {
 export function AppShell() {
   const { dark, toggle } = useDarkMode();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
   const [showSplash, setShowSplash] = useState(true);
   const path = useRouterState({ select: (s) => s.location.pathname });
   const isRouterPending = useRouterState({ select: (s) => s.status === "pending" });
   const { isAuthenticated, user, logout } = useAuth();
+  const isStaff = user?.globalRole === "staff";
+  const visibleNav = isStaff ? staffNav : ownerNav;
+  const visibleHelpNav = isStaff ? helpNav.filter((h) => h.to !== "/getting-started") : helpNav;
   const { isFetching, isSwitchingHostel, tenants } = useHostel();
   const { subscription } = usePlan();
-  const pendingDuesCount = tenants.filter((t) => {
-    if (t.status !== "active") return false;
-    const cycle = getTenantCycleInfo(t);
-    return !cycle.isCurrentCyclePaid || cycle.isNextCycleDue;
-  }).length;
+  const pendingDuesCount = isStaff
+    ? 0
+    : tenants.filter((t) => {
+        if (t.status !== "active") return false;
+        const cycle = getTenantCycleInfo(t);
+        return !cycle.isCurrentCyclePaid || cycle.isNextCycleDue;
+      }).length;
   const navigate = useNavigate();
   const { isTransitioning: isPageTransitioning, triggerTransition: triggerPageTransition } = useSectionTransition(200);
   const prevPathRef = useRef<string>(path);
@@ -86,8 +101,10 @@ export function AppShell() {
   useEffect(() => {
     if (mounted && !isAuthenticated && !isPublicPage) {
       navigate({ to: "/login" });
+    } else if (mounted && isAuthenticated && isStaff && !STAFF_ALLOWED_PATHS.has(path)) {
+      navigate({ to: "/rooms" });
     }
-  }, [mounted, isAuthenticated, isPublicPage, navigate]);
+  }, [mounted, isAuthenticated, isPublicPage, isStaff, path, navigate]);
 
   if (!mounted) {
     return isPublicPage ? (
@@ -141,7 +158,7 @@ export function AppShell() {
       <aside className="hidden lg:flex w-64 shrink-0 flex-col border-r border-[#1F1F1F] bg-[#0B0B0B] text-white sticky top-0 h-screen z-30">
         <Brand />
         <nav className="flex-1 px-3 py-3 space-y-1 overflow-y-auto">
-          {nav.map((item) => {
+          {visibleNav.map((item) => {
             const active = path === item.to;
             return (
               <Link
@@ -164,7 +181,7 @@ export function AppShell() {
               HELP
             </p>
             <div className="space-y-1">
-              {helpNav.map((item) => {
+              {visibleHelpNav.map((item) => {
                 const active = path === item.to;
                 return (
                   <Link
@@ -201,7 +218,7 @@ export function AppShell() {
               <HostelSwitcher compact />
             </div>
             <nav className="flex-1 px-3 py-2 space-y-1 overflow-y-auto">
-              {nav.map((item) => {
+              {visibleNav.map((item) => {
                 const active = path === item.to;
                 return (
                   <Link
@@ -223,7 +240,7 @@ export function AppShell() {
                   HELP
                 </p>
                 <div className="space-y-1">
-                  {helpNav.map((item) => {
+                  {visibleHelpNav.map((item) => {
                     const active = path === item.to;
                     return (
                       <Link
@@ -246,15 +263,22 @@ export function AppShell() {
             {/* Mobile user profile & logout footer */}
             <div className="p-3 border-t border-[#1F1F1F] bg-[#121212] mt-auto">
               <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileOpen(false);
+                    setProfileOpen(true);
+                  }}
+                  className="flex items-center gap-2.5 min-w-0 text-left hover:opacity-90"
+                >
                   <div className="w-9 h-9 rounded-full bg-[#EEFF2E] text-[#0B0B0B] font-bold text-xs flex items-center justify-center border border-border shadow-sm shrink-0">
                     {initials}
                   </div>
                   <div className="min-w-0">
                     <p className="text-sm font-semibold leading-tight text-white truncate">{user?.name ?? "PG Owner"}</p>
-                    <p className="text-xs text-[#9CA3AF] leading-tight truncate">{user?.email || "Property Owner"}</p>
+                    <p className="text-xs text-[#9CA3AF] leading-tight truncate">{user?.email || "View Profile"}</p>
                   </div>
-                </div>
+                </button>
                 <button
                   onClick={() => {
                     setMobileOpen(false);
@@ -292,7 +316,7 @@ export function AppShell() {
             </div>
             <div className="hidden lg:block shrink-0">
               <h2 className="font-display text-lg font-bold text-foreground">
-                {nav.find((n) => n.to === path)?.label ?? helpNav.find((n) => n.to === path)?.label ?? "Dashboard"}
+                {visibleNav.find((n) => n.to === path)?.label ?? visibleHelpNav.find((n) => n.to === path)?.label ?? "Dashboard"}
               </h2>
               <p className="text-xs text-muted-foreground" suppressHydrationWarning>
                 {new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}
@@ -302,23 +326,32 @@ export function AppShell() {
               <HostelSwitcher />
             </div>
             <div className="flex items-center gap-2 shrink-0">
-              <Link to="/notifications" className="relative p-2 rounded-lg hover:bg-muted text-foreground transition-colors" aria-label="Notifications">
-                <Bell size={18} />
-                {pendingDuesCount > 0 && (
-                  <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-destructive" />
-                )}
-              </Link>
+              {!isStaff && (
+                <Link to="/notifications" className="relative p-2 rounded-lg hover:bg-muted text-foreground transition-colors" aria-label="Notifications">
+                  <Bell size={18} />
+                  {pendingDuesCount > 0 && (
+                    <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-destructive" />
+                  )}
+                </Link>
+              )}
               <button onClick={toggle} className="p-2 rounded-lg hover:bg-muted text-foreground transition-colors" aria-label="Toggle theme">
                 {dark ? <Sun size={18} /> : <Moon size={18} />}
               </button>
               <div className="flex items-center gap-1.5 sm:gap-2 pl-2 ml-1 border-l border-border">
-                <div className="w-8 h-8 rounded-full bg-[#0B0B0B] text-[#EEFF2E] dark:bg-[#EEFF2E] dark:text-[#0B0B0B] font-bold text-xs flex items-center justify-center border border-border shadow-sm shrink-0" title={user?.name ?? "PG Owner"}>
-                  {initials}
-                </div>
-                <div className="hidden md:block max-w-[140px]">
-                  <p className="text-sm font-semibold leading-tight text-foreground truncate">{user?.name ?? "PG Owner"}</p>
-                  <p className="text-xs text-muted-foreground leading-tight">Property Owner</p>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setProfileOpen(true)}
+                  className="flex items-center gap-2 rounded-xl px-1.5 py-1 hover:bg-muted transition-colors text-left"
+                  title="Open Profile Details"
+                >
+                  <div className="w-8 h-8 rounded-full bg-[#0B0B0B] text-[#EEFF2E] dark:bg-[#EEFF2E] dark:text-[#0B0B0B] font-bold text-xs flex items-center justify-center border border-border shadow-sm shrink-0">
+                    {initials}
+                  </div>
+                  <div className="hidden md:block max-w-[140px]">
+                    <p className="text-sm font-semibold leading-tight text-foreground truncate">{user?.name ?? "PG Owner"}</p>
+                    <p className="text-xs text-muted-foreground leading-tight">{isStaff ? "Staff View" : "Property Owner"}</p>
+                  </div>
+                </button>
                 <button
                   onClick={() => { logout(); navigate({ to: "/login" }); }}
                   className="p-1.5 rounded-lg hover:bg-muted text-muted-foreground hover:text-destructive transition-colors shrink-0"
@@ -333,7 +366,7 @@ export function AppShell() {
         </header>
 
         <main className="flex-1 px-4 lg:px-8 py-6 pb-24 lg:pb-8 max-w-7xl w-full mx-auto">
-          {subscription?.status === "trialing" && (
+          {!isStaff && subscription?.status === "trialing" && (
             <div className="mb-5 rounded-xl border border-[#EEFF2E]/50 bg-[#0B0B0B] text-white px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs shadow-sm">
               <span className="inline-flex items-center gap-2 font-medium">
                 <Sparkles size={14} className="text-[#EEFF2E] shrink-0" />
@@ -360,8 +393,8 @@ export function AppShell() {
 
         {/* Mobile bottom tab - sleek dark bar */}
         <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-[#0B0B0B] text-white border-t border-[#1F1F1F]">
-          <div className="grid grid-cols-5 px-2 py-1.5">
-            {nav.slice(0, 5).map((item) => {
+          <div className={`grid px-2 py-1.5 ${isStaff ? "grid-cols-2" : "grid-cols-5"}`}>
+            {(isStaff ? staffNav : ownerNav.slice(0, 5)).map((item) => {
               const active = path === item.to;
               return (
                 <Link
@@ -379,6 +412,7 @@ export function AppShell() {
           </div>
         </nav>
       </div>
+      <ProfileDialog open={profileOpen} onClose={() => setProfileOpen(false)} />
       <UpgradeModal />
       <Toaster position="top-right" richColors closeButton />
     </div>
