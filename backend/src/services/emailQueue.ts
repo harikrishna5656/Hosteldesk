@@ -1,6 +1,7 @@
 import { supabase } from '../db/supabase.js';
 import { sendCheckinWelcome, sendRentReminder, CheckinWelcomePayload } from './email.js';
 import type { AutoRentReminderPayload } from './rentReminderCron.js';
+import { getDailyEmailQuotaStatus, incrementDailyEmailCount } from './dailyEmailQuota.js';
 
 let retryTimer: NodeJS.Timeout | null = null;
 
@@ -60,6 +61,10 @@ export async function processPendingEmailRetries(options?: {
 
   for (const row of rows) {
     try {
+      const quota = await getDailyEmailQuotaStatus();
+      if (!quota.allowed) {
+        break;
+      }
       if (row.type === 'auto_rent_reminder') {
         const p = row.payload as AutoRentReminderPayload;
         await rentSender(
@@ -93,6 +98,7 @@ export async function processPendingEmailRetries(options?: {
         .from('email_retry_queue')
         .update({ status: 'sent', last_error: null })
         .eq('id', row.id);
+      incrementDailyEmailCount();
       processedCount += 1;
     } catch (err: any) {
       const nextAttempts = (row.attempts || 0) + 1;

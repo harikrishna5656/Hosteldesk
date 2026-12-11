@@ -135,58 +135,80 @@ function TenantsPage() {
       }));
   }, [filtered, allRooms]);
 
-  // Send Email / SMS reminder
+  // Send Email / SMS reminder (free across all plans; subject to 1,000/day Nodemailer limit)
   const sendReminder = async (t: Tenant) => {
     const cycle = getTenantCycleInfo(t);
     const updatedCount = (t.remindersSent || 0) + 1;
+    const targetEmail = t.email && t.email !== "—" ? t.email : `${t.name.toLowerCase().replace(/\s+/g, "")}@gmail.com`;
+
+    // Attempt to deliver live email via backend Nodemailer service
+    if (API_URL) {
+      try {
+        const headers: Record<string, string> = { "Content-Type": "application/json" };
+        if (user?.token) headers.Authorization = `Bearer ${user.token}`;
+
+        const matchedRoom = allRooms.find(
+          (r) => r.hostelId === t.hostelId && r.number === t.roomNumber
+        );
+
+        const res = await fetch(`${API_URL}/api/email/rent-reminder`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            hostelId: t.hostelId,
+            tenantEmail: targetEmail,
+            tenantName: t.name,
+            amount: t.rentAmount,
+            dueDate: cycle.cycleEnd.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }),
+            roomNumber: t.roomNumber,
+            floor: matchedRoom?.floor ?? null,
+            hostelName: activeHostel?.name || "HostelDesk PG",
+            ownerWhatsapp: activeHostel?.contactPhone || "",
+            cycleLabel: cycle.isNextCycleDue ? cycle.nextCycleLabel : cycle.cycleLabel,
+          }),
+        });
+        if (res.ok) {
+          updateTenant({
+            ...t,
+            remindersSent: updatedCount,
+          });
+          toast.success(`Rent reminder #${updatedCount} sent to ${targetEmail}`, {
+            description: `Email delivered via Nodemailer for cycle ${cycle.nextCycleLabel} (${formatINR(t.rentAmount)})`,
+          });
+          return;
+        }
+
+        const errData = await res.json().catch(() => ({}));
+        if (res.status === 429 || errData?.code === "DAILY_EMAIL_LIMIT_EXCEEDED") {
+          toast.warning("Today's daily email limit exceeded", {
+            description:
+              errData?.error ||
+              "Today's limit of 1,000 free emails has been exceeded. Please try reminding the resident tomorrow.",
+          });
+          return;
+        }
+        if (res.status === 402) {
+          emitPlanLimitIf402(res.status, errData);
+          toast.error("Action blocked", { description: errData?.error });
+          return;
+        }
+
+        toast.error("Failed to send rent reminder email", {
+          description: errData?.error || "Please check recipient email and Gmail SMTP configuration.",
+        });
+        return;
+      } catch {
+        toast.error("Unable to reach backend email service", {
+          description: "Please check your connection and try reminding the resident again.",
+        });
+        return;
+      }
+    }
+
     updateTenant({
       ...t,
       remindersSent: updatedCount,
     });
-
-    const targetEmail = t.email && t.email !== "—" ? t.email : `${t.name.toLowerCase().replace(/\s+/g, "")}@gmail.com`;
-
-    // Attempt to deliver live email via backend Nodemailer service
-    try {
-      const headers: Record<string, string> = { "Content-Type": "application/json" };
-      if (user?.token) headers.Authorization = `Bearer ${user.token}`;
-
-      const matchedRoom = allRooms.find(
-        (r) => r.hostelId === t.hostelId && r.number === t.roomNumber
-      );
-
-      const res = await fetch(`${API_URL}/api/email/rent-reminder`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          hostelId: t.hostelId,
-          tenantEmail: targetEmail,
-          tenantName: t.name,
-          amount: t.rentAmount,
-          dueDate: cycle.cycleEnd.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }),
-          roomNumber: t.roomNumber,
-          floor: matchedRoom?.floor ?? null,
-          hostelName: activeHostel?.name || "HostelDesk PG",
-          ownerWhatsapp: activeHostel?.contactPhone || "",
-          cycleLabel: cycle.isNextCycleDue ? cycle.nextCycleLabel : cycle.cycleLabel,
-        }),
-      });
-      if (res.ok) {
-        toast.success(`Rent reminder #${updatedCount} sent to ${targetEmail}`, {
-          description: `Email delivered via Nodemailer for cycle ${cycle.nextCycleLabel} (${formatINR(t.rentAmount)})`,
-        });
-        return;
-      }
-      if (res.status === 402) {
-        const errData = await res.json().catch(() => ({}));
-        emitPlanLimitIf402(res.status, errData);
-        toast.error("Feature requires Starter plan", { description: errData?.error });
-        return;
-      }
-    } catch {
-      // Backend not running or offline; proceed gracefully
-    }
-
     toast.success(`Rent reminder #${updatedCount} dispatched`, {
       description: `Notification queued for ${targetEmail} (${t.phone}) for cycle ${cycle.nextCycleLabel} (${formatINR(t.rentAmount)})`,
     });
