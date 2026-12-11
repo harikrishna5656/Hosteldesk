@@ -151,16 +151,23 @@ function TenantsPage() {
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (user?.token) headers.Authorization = `Bearer ${user.token}`;
 
+      const matchedRoom = allRooms.find(
+        (r) => r.hostelId === t.hostelId && r.number === t.roomNumber
+      );
+
       const res = await fetch(`${API_URL}/api/email/rent-reminder`, {
         method: "POST",
         headers,
         body: JSON.stringify({
+          hostelId: t.hostelId,
           tenantEmail: targetEmail,
           tenantName: t.name,
           amount: t.rentAmount,
           dueDate: cycle.cycleEnd.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }),
           roomNumber: t.roomNumber,
+          floor: matchedRoom?.floor ?? null,
           hostelName: activeHostel?.name || "HostelDesk PG",
+          ownerWhatsapp: activeHostel?.contactPhone || "",
           cycleLabel: cycle.isNextCycleDue ? cycle.nextCycleLabel : cycle.cycleLabel,
         }),
       });

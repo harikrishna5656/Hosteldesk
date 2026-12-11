@@ -356,6 +356,19 @@ export async function sendCheckinWelcome(payload: CheckinWelcomePayload): Promis
   }
 }
 
+export function formatFloorRoomLabel(roomNumber: string, floor?: number | string | null): string {
+  const cleanRoom = String(roomNumber || '').trim();
+  if (floor === undefined || floor === null || floor === '') {
+    return `Room ${cleanRoom}`;
+  }
+  const num = Number(floor);
+  if (!Number.isNaN(num)) {
+    const floorText = num === 0 ? 'Ground Floor' : `Floor ${num}`;
+    return `${floorText}, Room ${cleanRoom}`;
+  }
+  return `${String(floor).trim()}, Room ${cleanRoom}`;
+}
+
 export async function sendRentReminder(
   tenantEmail: string,
   tenantName: string,
@@ -363,7 +376,11 @@ export async function sendRentReminder(
   dueDate: string,
   roomNumber: string,
   hostelName: string,
-  cycleLabel?: string
+  cycleLabel?: string,
+  options?: {
+    floor?: number | string | null;
+    ownerWhatsapp?: string | null;
+  }
 ): Promise<void> {
   if (!tenantEmail || !tenantEmail.includes('@')) {
     throw new Error('Tenant email address is invalid.');
@@ -378,8 +395,11 @@ export async function sendRentReminder(
   const safeHostel = escapeHtml(hostelName || 'HostelDesk PG');
   const safeTenant = escapeHtml(tenantName);
   const safeRoom = escapeHtml(roomNumber);
+  const safeFloorRoom = escapeHtml(formatFloorRoomLabel(roomNumber, options?.floor));
   const safeDue = escapeHtml(dueDate);
   const safeCycle = cycleLabel ? escapeHtml(cycleLabel) : '';
+  const whatsappDisplay = (options?.ownerWhatsapp || '').trim() || 'Hostel Owner WhatsApp Number';
+  const safeWhatsapp = escapeHtml(whatsappDisplay);
 
   const info = await transporter.sendMail({
     from: `"${String(hostelName || 'HostelDesk PG').replace(/"/g, '')}" <${process.env.GMAIL_USER}>`,
@@ -401,8 +421,8 @@ export async function sendRentReminder(
           <table style="width:100%;border-collapse:collapse;margin:20px 0;border-radius:8px;overflow:hidden;border:1px solid #e5e7eb;">
             ${safeCycle ? `<tr><td style="padding:10px 14px;background:#f9fafb;color:#6B7280;font-size:13px;border-bottom:1px solid #e5e7eb;">Billing Cycle</td>
                 <td style="padding:10px 14px;background:#f9fafb;border-bottom:1px solid #e5e7eb;"><strong style="color:#111827;">${safeCycle}</strong></td></tr>` : ''}
-            <tr><td style="padding:10px 14px;background:#fff;color:#6B7280;font-size:13px;border-bottom:1px solid #e5e7eb;">Room No</td>
-                <td style="padding:10px 14px;background:#fff;border-bottom:1px solid #e5e7eb;"><strong style="color:#111827;">${safeRoom}</strong></td></tr>
+            <tr><td style="padding:10px 14px;background:#fff;color:#6B7280;font-size:13px;border-bottom:1px solid #e5e7eb;">Floor &amp; Room No</td>
+                <td style="padding:10px 14px;background:#fff;border-bottom:1px solid #e5e7eb;"><strong style="color:#111827;">${safeFloorRoom}</strong></td></tr>
             <tr><td style="padding:10px 14px;background:#f9fafb;color:#6B7280;font-size:13px;border-bottom:1px solid #e5e7eb;">Amount Due</td>
                 <td style="padding:10px 14px;background:#f9fafb;border-bottom:1px solid #e5e7eb;"><strong style="color:#0B0B0B;font-size:16px;">₹${Number(amount).toLocaleString('en-IN')}</strong></td></tr>
             <tr><td style="padding:10px 14px;background:#fff;color:#6B7280;font-size:13px;">Due Date</td>
@@ -411,8 +431,36 @@ export async function sendRentReminder(
           <p style="color:#4B5563;font-size:13px;line-height:1.5;">
             Please clear your dues via UPI, Bank Transfer or at the office counter to continue your room reservation.
           </p>
+
+          <div style="background:#F5F5F0;border:1px solid #E5E7EB;border-left:4px solid #0B0B0B;border-radius:8px;padding:14px 16px;margin:18px 0;">
+            <p style="margin:0 0 8px;color:#111827;font-size:13px;font-weight:700;">
+              Payment Confirmation Procedure (Important)
+            </p>
+            <p style="margin:0 0 10px;color:#4B5563;font-size:12.5px;line-height:1.5;">
+              After completing your payment, please share the details below on <strong>WhatsApp</strong> with the Owner so we can verify and confirm your rent payment:
+            </p>
+            <table style="width:100%;border-collapse:collapse;font-size:12.5px;color:#111827;">
+              <tr>
+                <td style="padding:3px 0;color:#6B7280;width:130px;"><strong>Name:</strong></td>
+                <td style="padding:3px 0;">${safeTenant}</td>
+              </tr>
+              <tr>
+                <td style="padding:3px 0;color:#6B7280;"><strong>Floor &amp; Room No:</strong></td>
+                <td style="padding:3px 0;">${safeFloorRoom} (Room ${safeRoom})</td>
+              </tr>
+              <tr>
+                <td style="padding:3px 0;color:#6B7280;"><strong>Payment Screenshot:</strong></td>
+                <td style="padding:3px 0;">Attach payment receipt / UPI transaction screenshot</td>
+              </tr>
+              <tr>
+                <td style="padding:3px 0;color:#6B7280;"><strong>Send to WhatsApp:</strong></td>
+                <td style="padding:3px 0;"><strong style="color:#0B0B0B;">${safeWhatsapp}</strong> (Owner)</td>
+              </tr>
+            </table>
+          </div>
+
           <p style="color:#9CA3AF;font-size:12px;margin-top:24px;border-top:1px solid #e5e7eb;padding-top:14px;">
-            — ${safeHostel} Management • Automated Notification
+            — ${safeHostel} Management • Automated Monthly Notification
           </p>
         </div>
       </div>

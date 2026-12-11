@@ -9,6 +9,7 @@ import {
   toDateOnlyIso,
 } from '../services/rentReminderCron.js';
 import { processPendingEmailRetries } from '../services/emailQueue.js';
+import { formatFloorRoomLabel } from '../services/email.js';
 
 const hasLiveSupabase = Boolean(
   process.env.SUPABASE_URL &&
@@ -37,6 +38,9 @@ describe('Automated Monthly Rent Reminder Cycle Math', () => {
 
     const jan31Next = addOneMonthUtc(new Date(Date.UTC(2026, 0, 31)));
     expect(toDateOnlyIso(jan31Next)).toBe('2026-02-28');
+
+    expect(formatFloorRoomLabel('101', 0)).toBe('Ground Floor, Room 101');
+    expect(formatFloorRoomLabel('204', 2)).toBe('Floor 2, Room 204');
   });
 });
 
@@ -99,6 +103,7 @@ describe.skipIf(!hasLiveSupabase)('Automated Rent Reminder Cron Integration', ()
         name: 'Starter Auto Hostel',
         code: `AS${ts}`.slice(0, 14),
         type: 'Boys',
+        contact_phone: '9876500000',
         fssai_registration_number: '13626011000111',
       })
       .select('id')
@@ -232,7 +237,8 @@ describe.skipIf(!hasLiveSupabase)('Automated Rent Reminder Cron Integration', ()
       expect.any(String),
       'A101',
       'Starter Auto Hostel',
-      expect.stringContaining('Dec')
+      expect.stringContaining('Dec'),
+      { floor: 1, ownerWhatsapp: '9876500000' }
     );
 
     const { data: updatedTenant } = await supabase

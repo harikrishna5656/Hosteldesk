@@ -20,7 +20,9 @@ export interface AutoRentReminderPayload {
   amount: number;
   dueDate: string;
   roomNumber: string;
+  floor?: number | null;
   hostelName: string;
+  ownerWhatsapp?: string | null;
   cycleLabel: string;
 }
 
@@ -153,7 +155,7 @@ export async function runRentReminderSweep(options?: {
     let query = supabase
       .from('tenants')
       .select(
-        'id, hostel_id, room_number, name, email, status, paid, check_in, rent_due, cycle_start_date, cycle_end_date, rent_amount, reminders_sent'
+        'id, hostel_id, room_id, room_number, name, email, status, paid, check_in, rent_due, cycle_start_date, cycle_end_date, rent_amount, reminders_sent'
       )
       .eq('status', 'active');
 
@@ -169,12 +171,42 @@ export async function runRentReminderSweep(options?: {
     const hostelIdSet = Array.from(new Set(tenants.map((t: any) => t.hostel_id).filter(Boolean)));
     const { data: hostels } = await supabase
       .from('hostels')
-      .select('id, owner_id, name')
+      .select('id, owner_id, name, contact_phone')
       .in('id', hostelIdSet);
 
-    const hostelMap = new Map<string, { id: string; owner_id: string; name: string }>();
+    const hostelMap = new Map<
+      string,
+      { id: string; owner_id: string; name: string; contact_phone?: string | null }
+    >();
+    const ownerIds = new Set<string>();
     for (const h of hostels || []) {
       hostelMap.set(h.id, h);
+      if (h.owner_id) ownerIds.add(h.owner_id);
+    }
+
+    const ownerPhoneMap = new Map<string, string>();
+    if (ownerIds.size > 0) {
+      const { data: owners } = await supabase
+        .from('users')
+        .select('id, phone')
+        .in('id', Array.from(ownerIds));
+      for (const o of owners || []) {
+        if (o.phone) ownerPhoneMap.set(o.id, String(o.phone).trim());
+      }
+    }
+
+    const roomIds = Array.from(new Set(tenants.map((t: any) => t.room_id).filter(Boolean)));
+    const roomFloorMap = new Map<string, number>();
+    if (roomIds.length > 0) {
+      const { data: rooms } = await supabase
+        .from('rooms')
+        .select('id, floor')
+        .in('id', roomIds);
+      for (const r of rooms || []) {
+        if (r.floor !== null && r.floor !== undefined) {
+          roomFloorMap.set(r.id, Number(r.floor));
+        }
+      }
     }
 
     const ownerFeatureCache = new Map<string, boolean>();
@@ -220,13 +252,23 @@ export async function runRentReminderSweep(options?: {
         continue;
       }
 
+      const ownerWhatsapp =
+        String(hostel.contact_phone || '').trim() ||
+        ownerPhoneMap.get(hostel.owner_id) ||
+        null;
+      const floor = tenant.room_id && roomFloorMap.has(tenant.room_id)
+        ? roomFloorMap.get(tenant.room_id)!
+        : null;
+
       const payload: AutoRentReminderPayload = {
         cycleKey: evaluation.cycleKey,
         tenantName: tenant.name,
         amount: Number(tenant.rent_amount),
         dueDate: evaluation.dueDateLabel,
         roomNumber: tenant.room_number,
+        floor,
         hostelName: hostel.name || 'HostelDesk PG',
+        ownerWhatsapp,
         cycleLabel: evaluation.cycleLabel,
       };
 
@@ -238,7 +280,8 @@ export async function runRentReminderSweep(options?: {
           payload.dueDate,
           payload.roomNumber,
           payload.hostelName,
-          payload.cycleLabel
+          payload.cycleLabel,
+          { floor: payload.floor, ownerWhatsapp: payload.ownerWhatsapp }
         );
 
         await supabase.from('email_retry_queue').insert({
