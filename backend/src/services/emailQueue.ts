@@ -69,7 +69,8 @@ export async function processPendingEmailRetries(options?: {
           p.dueDate,
           p.roomNumber,
           p.hostelName,
-          p.cycleLabel
+          p.cycleLabel,
+          { floor: p.floor ?? null, ownerWhatsapp: p.ownerWhatsapp ?? null }
         );
         if (row.tenant_id) {
           const { data: tRow } = await supabase

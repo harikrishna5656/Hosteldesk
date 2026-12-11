@@ -89,11 +89,35 @@ router.post(
   requireFeature('email_reminders'),
   async (req: Request, res: Response): Promise<void> => {
   try {
-    const { tenantEmail, tenantName, amount, dueDate, roomNumber, hostelName, cycleLabel } = req.body;
+    const { tenantEmail, tenantName, amount, dueDate, roomNumber, hostelName, cycleLabel, floor, ownerWhatsapp, hostelId } = req.body;
 
     if (!tenantEmail || !tenantName || !amount || !dueDate || !roomNumber || !hostelName) {
       res.status(400).json({ error: 'Missing required fields for rent reminder' });
       return;
+    }
+
+    let resolvedWhatsapp = typeof ownerWhatsapp === 'string' ? ownerWhatsapp.trim() : '';
+    let resolvedFloor: number | string | null | undefined = floor;
+
+    if (!resolvedWhatsapp && req.user?.id) {
+      const ownedIds = await getUserHostelIds(req.user.id);
+      const targetHostelId = isUUID(hostelId) && ownedIds.includes(String(hostelId)) ? String(hostelId) : ownedIds[0];
+      if (targetHostelId) {
+        const { data: hRow } = await supabase
+          .from('hostels')
+          .select('contact_phone')
+          .eq('id', targetHostelId)
+          .maybeSingle();
+        resolvedWhatsapp = String(hRow?.contact_phone || '').trim();
+      }
+      if (!resolvedWhatsapp) {
+        const { data: uRow } = await supabase
+          .from('users')
+          .select('phone')
+          .eq('id', req.user.id)
+          .maybeSingle();
+        resolvedWhatsapp = String(uRow?.phone || '').trim();
+      }
     }
 
     await sendRentReminder(
@@ -103,7 +127,11 @@ router.post(
       dueDate,
       roomNumber,
       hostelName,
-      cycleLabel
+      cycleLabel,
+      {
+        floor: resolvedFloor ?? null,
+        ownerWhatsapp: resolvedWhatsapp || null,
+      }
     );
 
     res.json({ success: true, message: 'Rent reminder email sent successfully' });
