@@ -1,13 +1,13 @@
 import { Router, Request, Response } from 'express';
 import { supabase } from '../db/supabase.js';
 import { isUUID } from '../utils/uuid.js';
-import { authMiddleware } from '../middleware/auth.js';
+import { authMiddleware, requireOwnerRole } from '../middleware/auth.js';
 import { getUserHostelIds } from '../utils/hostelScope.js';
 
 const router = Router();
 
-// Enforce authentication on all expense routes
-router.use(authMiddleware);
+// Enforce owner-only authentication on all expense routes
+router.use(authMiddleware, requireOwnerRole);
 
 // GET expenses (strictly scoped to authenticated user's hostels)
 router.get('/', async (req: Request, res: Response): Promise<void> => {

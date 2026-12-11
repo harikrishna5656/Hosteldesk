@@ -20,6 +20,7 @@ export interface StoredUser {
   id: string;
   name: string;
   email: string;
+  globalRole?: 'owner' | 'staff';
   passwordHash: string;
   createdAt: string;
 }
@@ -123,6 +124,7 @@ export async function registerUser(
           id: createdUser.id,
           name: createdUser.full_name,
           email: createdUser.email,
+          globalRole: (createdUser.global_role as 'owner' | 'staff') || 'owner',
           createdAt: createdUser.created_at || now,
         },
       };
@@ -214,6 +216,7 @@ export async function verifyUser(email: string, password: string): Promise<Publi
         id: user.id,
         name: user.full_name,
         email: user.email,
+        globalRole: (user.global_role as 'owner' | 'staff') || 'owner',
         createdAt: user.created_at,
       };
     }
@@ -244,7 +247,7 @@ export async function findUserByEmail(email: string): Promise<PublicUser | null>
   if (supabase) {
     const { data, error } = await supabase
       .from('users')
-      .select('id, full_name, email, created_at')
+      .select('id, full_name, email, global_role, created_at')
       .eq('email', normalized)
       .maybeSingle();
     if (!error && data) {
@@ -252,6 +255,7 @@ export async function findUserByEmail(email: string): Promise<PublicUser | null>
         id: data.id,
         name: data.full_name,
         email: data.email,
+        globalRole: (data.global_role as 'owner' | 'staff') || 'owner',
         createdAt: data.created_at,
       };
     }
@@ -311,7 +315,7 @@ export async function rotateRefreshToken(
 
   const { data: userRow } = await supabase
     .from('users')
-    .select('id, full_name, email, created_at')
+    .select('id, full_name, email, global_role, created_at')
     .eq('id', record.user_id)
     .maybeSingle();
 
@@ -325,10 +329,45 @@ export async function rotateRefreshToken(
       id: userRow.id,
       name: userRow.full_name,
       email: userRow.email,
+      globalRole: (userRow.global_role as 'owner' | 'staff') || 'owner',
       createdAt: userRow.created_at,
     },
     nextRefreshToken,
   };
+}
+
+export async function changeUserPassword(
+  userId: string,
+  currentPassword: string,
+  newPassword: string
+): Promise<void> {
+  if (!supabase) {
+    throw new AuthError('Password update requires database connection', 400, 'DB_REQUIRED');
+  }
+  const { data: userRow, error } = await supabase
+    .from('users')
+    .select('id, password_hash')
+    .eq('id', userId)
+    .maybeSingle();
+
+  if (error || !userRow) {
+    throw new AuthError('Account not found', 404, 'USER_NOT_FOUND');
+  }
+
+  const { valid } = await verifyPasswordHash(currentPassword, userRow.password_hash || '');
+  if (!valid) {
+    throw new AuthError('Current password is incorrect', 401, 'INVALID_CREDENTIALS');
+  }
+
+  const nextHash = await hashPassword(newPassword);
+  const { error: updErr } = await supabase
+    .from('users')
+    .update({ password_hash: nextHash, updated_at: new Date().toISOString() })
+    .eq('id', userId);
+
+  if (updErr) {
+    throw new AuthError(updErr.message || 'Failed to update password', 500, 'UPDATE_FAILED');
+  }
 }
 
 export async function revokeRefreshToken(rawToken?: string): Promise<void> {

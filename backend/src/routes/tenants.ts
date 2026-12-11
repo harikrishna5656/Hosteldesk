@@ -3,7 +3,7 @@ import multer from 'multer';
 import { z } from 'zod';
 import { supabase } from '../db/supabase.js';
 import { isUUID } from '../utils/uuid.js';
-import { authMiddleware } from '../middleware/auth.js';
+import { authMiddleware, requireOwnerRole } from '../middleware/auth.js';
 import { validateBody } from '../middleware/validate.js';
 import { getUserHostelIds } from '../utils/hostelScope.js';
 import { buildCheckinWelcomePayload, sendCheckinWelcome } from '../services/email.js';
@@ -143,7 +143,20 @@ router.get('/', async (req: Request, res: Response): Promise<void> => {
     const { data, error } = await query;
     if (error) throw error;
 
-    res.json((data || []).map(formatTenantRow));
+    const isStaff = req.user?.global_role === 'staff';
+    const rows = (data || []).map((row) => {
+      const formatted = formatTenantRow(row);
+      if (isStaff) {
+        return {
+          ...formatted,
+          aadhaarLast4: null,
+          hasAadhaarDocument: false,
+          consentAt: null,
+        };
+      }
+      return formatted;
+    });
+    res.json(rows);
   } catch (error: any) {
     console.error('[Tenants GET error]:', error.message || error);
     res.status(500).json({ error: 'Failed to fetch tenants from database', code: 'FETCH_ERROR' });
@@ -153,6 +166,7 @@ router.get('/', async (req: Request, res: Response): Promise<void> => {
 // POST atomic check-in tenant via Postgres RPC + non-blocking welcome email
 router.post(
   '/',
+  requireOwnerRole,
   validateBody(createTenantSchema),
   async (req: Request, res: Response): Promise<void> => {
     try {
@@ -302,6 +316,7 @@ router.post(
 // POST upload Aadhaar / ID proof to private S3 bucket
 router.post(
   '/:id/aadhaar',
+  requireOwnerRole,
   (req: Request, res: Response, next) => {
     upload.single('file')(req, res, (err: any) => {
       if (err) {
@@ -385,7 +400,7 @@ router.post(
 );
 
 // GET 5-minute short-lived signed URL for private Aadhaar document
-router.get('/:id/aadhaar-url', async (req: Request, res: Response): Promise<void> => {
+router.get('/:id/aadhaar-url', requireOwnerRole, async (req: Request, res: Response): Promise<void> => {
   try {
     const { id } = req.params;
     const userId = req.user?.id;
@@ -425,7 +440,7 @@ router.get('/:id/aadhaar-url', async (req: Request, res: Response): Promise<void
 });
 
 // DELETE PII Aadhaar document & metadata from S3 + DB
-router.delete('/:id/aadhaar', async (req: Request, res: Response): Promise<void> => {
+router.delete('/:id/aadhaar', requireOwnerRole, async (req: Request, res: Response): Promise<void> => {
   try {
     const { id } = req.params;
     const userId = req.user?.id;
@@ -476,7 +491,7 @@ router.delete('/:id/aadhaar', async (req: Request, res: Response): Promise<void>
 });
 
 // PUT update tenant (uses atomic checkout_tenant RPC when vacating)
-router.put('/:id', async (req: Request, res: Response): Promise<void> => {
+router.put('/:id', requireOwnerRole, async (req: Request, res: Response): Promise<void> => {
   try {
     const { id } = req.params;
     const userId = req.user?.id;
@@ -563,7 +578,7 @@ router.put('/:id', async (req: Request, res: Response): Promise<void> => {
 });
 
 // DELETE tenant (scoped to owned hostels + deletes S3 Aadhaar object)
-router.delete('/:id', async (req: Request, res: Response): Promise<void> => {
+router.delete('/:id', requireOwnerRole, async (req: Request, res: Response): Promise<void> => {
   try {
     const { id } = req.params;
     const userId = req.user?.id;

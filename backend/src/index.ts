@@ -12,8 +12,10 @@ import paymentRoutes from './routes/payments.js';
 import expenseRoutes from './routes/expenses.js';
 import healthRoutes from './routes/health.js';
 import { plansRouter, subscriptionRouter } from './routes/subscriptions.js';
+import staffRoutes from './routes/staff.js';
 import webhookRoutes from './routes/webhooks.js';
 import { errorHandler } from './middleware/errorHandler.js';
+import { isAllowedCorsOrigin } from './config/cors.js';
 import { startKeepAliveScheduler } from './services/keepAlive.js';
 import { startEmailRetryWorker } from './services/emailQueue.js';
 import { startSubscriptionLifecycleCron } from './services/subscriptionCron.js';
@@ -21,36 +23,17 @@ import { startSubscriptionLifecycleCron } from './services/subscriptionCron.js';
 const app: Express = express();
 const PORT = process.env.PORT || 3001;
 
-const allowedOrigins = new Set(
-  [
-    'http://localhost:8080',
-    'http://localhost:8081',
-    'http://localhost:3000',
-    'http://localhost:5173',
-    'http://127.0.0.1:8080',
-    'https://hosteldesk-ten.vercel.app',
-    process.env.FRONTEND_URL,
-    ...(process.env.CORS_ORIGINS ? process.env.CORS_ORIGINS.split(',') : []),
-  ]
-    .map((o) => (o || '').trim().replace(/\/+$/, ''))
-    .filter(Boolean)
-);
-
+app.set('trust proxy', 1);
 app.use(helmet());
 app.use(cookieParser());
 app.use(
   cors({
     origin: (origin, callback) => {
-      if (!origin) return callback(null, true);
-      const clean = origin.trim().replace(/\/+$/, '');
-      if (
-        allowedOrigins.has(clean) ||
-        /^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(clean) ||
-        /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(clean)
-      ) {
+      if (isAllowedCorsOrigin(origin)) {
         return callback(null, true);
       }
-      return callback(new Error(`CORS origin denied: ${origin}`));
+      console.warn(`[CORS] Blocked origin: ${origin}`);
+      return callback(null, false);
     },
     credentials: true,
   })
@@ -85,6 +68,7 @@ app.use('/healthz', healthRoutes);
 app.use('/api/auth', authRoutes);
 app.use('/api/plans', plansRouter);
 app.use('/api/subscription', subscriptionRouter);
+app.use('/api/staff', staffRoutes);
 app.use('/api/email', emailRoutes);
 app.use('/api/hostels', hostelRoutes);
 app.use('/api/rooms', roomRoutes);

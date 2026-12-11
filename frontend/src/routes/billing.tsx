@@ -17,8 +17,9 @@ import {
 import { toast } from "sonner";
 import { SectionHeader } from "@/components/ui-kit/SectionHeader";
 import { RoutePendingSkeleton } from "@/components/ui-kit/PageSkeletons";
-import { usePlan } from "@/hooks/usePlan";
+import { usePlan, type PlanDefinition } from "@/hooks/usePlan";
 import { useAuth } from "@/lib/auth";
+import { useHostel } from "@/lib/hostelContext";
 import { API_URL } from "@/lib/apiConfig";
 import { formatINR } from "@/lib/mockData";
 
@@ -106,9 +107,59 @@ function UsageBar({
   );
 }
 
+const FALLBACK_PLANS: PlanDefinition[] = [
+  {
+    id: "free",
+    code: "free",
+    name: "Free",
+    priceMonthly: 0,
+    priceAnnual: 0,
+    maxBeds: 10,
+    maxHostels: 1,
+    maxStaff: 0,
+    features: ["core", "basic_ledger", "csv_export"],
+  },
+  {
+    id: "starter",
+    code: "starter",
+    name: "Starter",
+    priceMonthly: 299,
+    priceAnnual: 2990,
+    maxBeds: 30,
+    maxHostels: 1,
+    maxStaff: 1,
+    features: ["core", "basic_ledger", "csv_export", "email_reminders", "compliance_fields", "refund_calc"],
+  },
+  {
+    id: "growth",
+    code: "growth",
+    name: "Growth",
+    priceMonthly: 599,
+    priceAnnual: 5990,
+    maxBeds: 75,
+    maxHostels: 2,
+    maxStaff: 3,
+    features: ["core", "basic_ledger", "csv_export", "email_reminders", "compliance_fields", "refund_calc"],
+  },
+  {
+    id: "pro",
+    code: "pro",
+    name: "Pro",
+    priceMonthly: 999,
+    priceAnnual: 9990,
+    maxBeds: 150,
+    maxHostels: 5,
+    maxStaff: 10,
+    features: ["core", "basic_ledger", "csv_export", "email_reminders", "compliance_fields", "refund_calc", "multi_branch_dashboard", "priority_support"],
+  },
+];
+
 function BillingPage() {
   const { user } = useAuth();
-  const { subscription, plans, gstPercent, extraPropertyAddon, isLoading, refreshSubscription } = usePlan();
+  const { hostels, allRooms } = useHostel();
+  const { subscription, plans, gstPercent, extraPropertyAddon, isLoading, planError, refreshSubscription } = usePlan();
+  const displayPlans = plans.length > 0 ? plans : FALLBACK_PLANS;
+  const fallbackBedsUsed = allRooms.reduce((sum, r) => sum + (Number(r.capacity) || 0), 0);
 
   const [cycle, setCycle] = useState<"monthly" | "annual">("monthly");
   const [couponCode, setCouponCode] = useState("");
@@ -284,6 +335,28 @@ function BillingPage() {
         subtitle="Manage your plan limits, GST invoices, and add extra hostel capacity anytime."
       />
 
+      {/* Billing API Warning Banner if connected backend doesn't serve /api/plans yet */}
+      {planError && (
+        <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-700 dark:text-amber-300">
+          <div className="flex items-start gap-2.5">
+            <AlertCircle size={16} className="shrink-0 mt-0.5" />
+            <div>
+              <p className="font-semibold">Live Subscription API Offline or Not Deployed Yet</p>
+              <p className="mt-0.5">
+                {planError} Showing standard plan tiers and local property usage in preview mode until the updated backend is connected.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void refreshSubscription()}
+            className="px-3 py-1.5 rounded-lg bg-card border border-border text-foreground font-semibold shrink-0 hover:bg-muted"
+          >
+            Retry Sync
+          </button>
+        </div>
+      )}
+
       {/* Current Plan & Usage Summary */}
       <div className="rounded-2xl border border-border bg-card p-6 shadow-sm space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -299,7 +372,7 @@ function BillingPage() {
                 <span className="text-[11px] font-bold uppercase px-2.5 py-0.5 rounded-full bg-[#EEFF2E] text-[#0B0B0B]">
                   {subscription?.status === "trialing"
                     ? `Trial • ${subscription.daysLeft}d left`
-                    : subscription?.status || "Active"}
+                    : subscription?.status || (planError ? "Preview" : "Active")}
                 </span>
                 {subscription?.cancelAtPeriodEnd && (
                   <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-600">
@@ -308,10 +381,12 @@ function BillingPage() {
                 )}
               </div>
               <p className="text-xs text-muted-foreground mt-1">
-                {subscription?.plan.code === "free"
+                {!subscription
+                  ? "Connecting to subscription server for live billing cycle…"
+                  : subscription.plan.code === "free"
                   ? "Free forever up to 10 beds and 1 hostel branch."
-                  : `Billing cycle: ${subscription?.billingCycle} • Renews / ends on ${
-                      subscription?.currentPeriodEnd
+                  : `Billing cycle: ${subscription.billingCycle} • Renews / ends on ${
+                      subscription.currentPeriodEnd
                         ? new Date(subscription.currentPeriodEnd).toLocaleDateString("en-IN")
                         : "—"
                     }`}
@@ -334,13 +409,13 @@ function BillingPage() {
         <div className="grid sm:grid-cols-3 gap-3.5">
           <UsageBar
             label="Beds Capacity"
-            used={subscription?.usage.beds ?? 0}
+            used={subscription?.usage.beds ?? fallbackBedsUsed}
             limit={subscription?.limits.beds ?? 10}
             icon={BedDouble}
           />
           <UsageBar
             label="Hostel Branches"
-            used={subscription?.usage.hostels ?? 0}
+            used={subscription?.usage.hostels ?? hostels.length}
             limit={subscription?.limits.hostels ?? 1}
             icon={Building2}
           />
@@ -414,7 +489,7 @@ function BillingPage() {
 
       {/* Plan Comparison Cards */}
       <div className="grid md:grid-cols-2 xl:grid-cols-4 gap-4">
-        {plans.map((p) => {
+        {displayPlans.map((p) => {
           const isCurrent = subscription?.plan.code === p.code && subscription?.status !== "trialing";
           const price = cycle === "annual" ? p.priceAnnual : p.priceMonthly;
           const isLaunchStarter = p.code === "starter" && cycle === "monthly" && couponCode === "LAUNCH199";

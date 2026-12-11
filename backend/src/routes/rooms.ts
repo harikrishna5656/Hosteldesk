@@ -1,8 +1,9 @@
 import { Router, Request, Response } from 'express';
 import { supabase } from '../db/supabase.js';
 import { isUUID } from '../utils/uuid.js';
-import { authMiddleware } from '../middleware/auth.js';
+import { authMiddleware, requireOwnerRole } from '../middleware/auth.js';
 import { enforceLimit } from '../middleware/planGuard.js';
+import { getOwnerSubscriptionSummary } from '../services/subscriptionService.js';
 import { getUserHostelIds } from '../utils/hostelScope.js';
 
 const router = Router();
@@ -80,6 +81,7 @@ router.get('/', async (req: Request, res: Response): Promise<void> => {
 // POST create room (strictly in an owned hostel)
 router.post(
   '/',
+  requireOwnerRole,
   enforceLimit('beds', (req) => Math.max(1, Number(req.body?.capacity) || 1)),
   async (req: Request, res: Response): Promise<void> => {
   try {
@@ -142,11 +144,7 @@ router.post(
 // POST bulk create multiple rooms (strictly in an owned hostel)
 router.post(
   '/bulk',
-  enforceLimit('beds', (req) =>
-    Array.isArray(req.body?.rooms)
-      ? req.body.rooms.reduce((sum: number, r: any) => sum + Math.max(1, Number(r?.capacity) || 1), 0)
-      : 0
-  ),
+  requireOwnerRole,
   async (req: Request, res: Response): Promise<void> => {
   try {
     const userId = req.user?.id;
@@ -277,6 +275,28 @@ router.post(
       return;
     }
 
+    // Enforce plan bed limit on exact net-new capacity to be created
+    const netNewBeds = rowsToInsert.reduce((sum, r) => sum + r.capacity, 0);
+    const subSummary = await getOwnerSubscriptionSummary(userId);
+    if (subSummary.usage.beds + netNewBeds > subSummary.limits.beds) {
+      const upgradeOrder: Record<string, string> = {
+        free: 'starter',
+        starter: 'growth',
+        growth: 'pro',
+        pro: 'extra_property',
+      };
+      res.status(402).json({
+        error: `Adding ${netNewBeds} bed(s) exceeds your ${subSummary.plan.name} plan limit (${subSummary.usage.beds}/${subSummary.limits.beds} beds used). Please upgrade to continue.`,
+        code: 'LIMIT_REACHED',
+        resource: 'beds',
+        limit: subSummary.limits.beds,
+        used: subSummary.usage.beds,
+        upgradeTo: upgradeOrder[subSummary.plan.code] || 'pro',
+        currentPlan: subSummary.plan.code,
+      });
+      return;
+    }
+
     const { data: inserted, error: insertErr } = await supabase
       .from('rooms')
       .insert(rowsToInsert)
@@ -293,8 +313,8 @@ router.post(
   }
 });
 
-// PUT update room (ensure ownership)
-router.put('/:id', async (req: Request, res: Response): Promise<void> => {
+// PUT update room (ensure ownership & bed limit on capacity increase)
+router.put('/:id', requireOwnerRole, async (req: Request, res: Response): Promise<void> => {
   try {
     const { id } = req.params;
     const userId = req.user?.id;
@@ -310,6 +330,33 @@ router.put('/:id', async (req: Request, res: Response): Promise<void> => {
     }
 
     const { number, type, capacity, occupied, rent, floor, status } = req.body;
+
+    if (capacity !== undefined) {
+      const nextCap = Math.max(1, Number(capacity) || 1);
+      const { data: existingRoom } = await supabase
+        .from('rooms')
+        .select('capacity')
+        .eq('id', id)
+        .in('hostel_id', ownedHostelIds)
+        .maybeSingle();
+
+      if (existingRoom && nextCap > Number(existingRoom.capacity || 0)) {
+        const delta = nextCap - Number(existingRoom.capacity || 0);
+        const subSummary = await getOwnerSubscriptionSummary(userId);
+        if (subSummary.usage.beds + delta > subSummary.limits.beds) {
+          res.status(402).json({
+            error: `Increasing capacity by ${delta} bed(s) exceeds your ${subSummary.plan.name} plan limit (${subSummary.usage.beds}/${subSummary.limits.beds} beds used).`,
+            code: 'LIMIT_REACHED',
+            resource: 'beds',
+            limit: subSummary.limits.beds,
+            used: subSummary.usage.beds,
+            upgradeTo: subSummary.plan.code === 'free' ? 'starter' : subSummary.plan.code === 'starter' ? 'growth' : 'pro',
+            currentPlan: subSummary.plan.code,
+          });
+          return;
+        }
+      }
+    }
 
     const updates: Record<string, any> = {};
     if (number !== undefined) updates.room_number = String(number);
@@ -338,7 +385,7 @@ router.put('/:id', async (req: Request, res: Response): Promise<void> => {
 });
 
 // DELETE room (ensure ownership)
-router.delete('/:id', async (req: Request, res: Response): Promise<void> => {
+router.delete('/:id', requireOwnerRole, async (req: Request, res: Response): Promise<void> => {
   try {
     const { id } = req.params;
     const userId = req.user?.id;
