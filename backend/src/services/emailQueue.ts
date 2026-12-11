@@ -1,5 +1,6 @@
 import { supabase } from '../db/supabase.js';
-import { sendCheckinWelcome, CheckinWelcomePayload } from './email.js';
+import { sendCheckinWelcome, sendRentReminder, CheckinWelcomePayload } from './email.js';
+import type { AutoRentReminderPayload } from './rentReminderCron.js';
 
 let retryTimer: NodeJS.Timeout | null = null;
 
@@ -8,7 +9,7 @@ export async function enqueueEmailRetry(params: {
   tenantId: string;
   type?: string;
   recipientEmail: string;
-  payload: CheckinWelcomePayload;
+  payload: CheckinWelcomePayload | AutoRentReminderPayload;
   errorMessage: string;
 }): Promise<void> {
   try {
@@ -29,24 +30,64 @@ export async function enqueueEmailRetry(params: {
   }
 }
 
-export async function processPendingEmailRetries(): Promise<number> {
+export async function processPendingEmailRetries(options?: {
+  tenantIds?: string[];
+  sendCheckinFn?: typeof sendCheckinWelcome;
+  sendRentReminderFn?: typeof sendRentReminder;
+}): Promise<number> {
   const nowIso = new Date().toISOString();
-  const { data: rows, error } = await supabase
+  let query = supabase
     .from('email_retry_queue')
     .select('*')
     .eq('status', 'pending')
     .lte('next_retry_at', nowIso)
     .order('created_at', { ascending: true })
-    .limit(10);
+    .limit(20);
+
+  if (options?.tenantIds && options.tenantIds.length > 0) {
+    query = query.in('tenant_id', options.tenantIds);
+  }
+
+  const { data: rows, error } = await query;
 
   if (error || !rows || rows.length === 0) {
     return 0;
   }
 
+  const checkinSender = options?.sendCheckinFn || sendCheckinWelcome;
+  const rentSender = options?.sendRentReminderFn || sendRentReminder;
   let processedCount = 0;
+
   for (const row of rows) {
     try {
-      await sendCheckinWelcome(row.payload as CheckinWelcomePayload);
+      if (row.type === 'auto_rent_reminder') {
+        const p = row.payload as AutoRentReminderPayload;
+        await rentSender(
+          row.recipient_email,
+          p.tenantName,
+          Number(p.amount),
+          p.dueDate,
+          p.roomNumber,
+          p.hostelName,
+          p.cycleLabel
+        );
+        if (row.tenant_id) {
+          const { data: tRow } = await supabase
+            .from('tenants')
+            .select('reminders_sent')
+            .eq('id', row.tenant_id)
+            .maybeSingle();
+          if (tRow) {
+            await supabase
+              .from('tenants')
+              .update({ reminders_sent: Number(tRow.reminders_sent || 0) + 1 })
+              .eq('id', row.tenant_id);
+          }
+        }
+      } else {
+        await checkinSender(row.payload as CheckinWelcomePayload);
+      }
+
       await supabase
         .from('email_retry_queue')
         .update({ status: 'sent', last_error: null })
