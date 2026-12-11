@@ -365,49 +365,63 @@ export async function sendRentReminder(
   hostelName: string,
   cycleLabel?: string
 ): Promise<void> {
+  if (!tenantEmail || !tenantEmail.includes('@')) {
+    throw new Error('Tenant email address is invalid.');
+  }
+
   const transporter = getTransporter();
   if (!transporter) {
     console.log(`[Email Mock] Rent reminder would be sent to ${tenantEmail} for ₹${amount}`);
     return;
   }
 
-  await transporter.sendMail({
-    from: `"${hostelName}" <${process.env.GMAIL_USER}>`,
+  const safeHostel = escapeHtml(hostelName || 'HostelDesk PG');
+  const safeTenant = escapeHtml(tenantName);
+  const safeRoom = escapeHtml(roomNumber);
+  const safeDue = escapeHtml(dueDate);
+  const safeCycle = cycleLabel ? escapeHtml(cycleLabel) : '';
+
+  const info = await transporter.sendMail({
+    from: `"${String(hostelName || 'HostelDesk PG').replace(/"/g, '')}" <${process.env.GMAIL_USER}>`,
     to: tenantEmail,
     subject: `Monthly Rent Due Reminder (${cycleLabel || 'Current Cycle'}) — ${hostelName}`,
     html: `
       <div style="font-family:Inter,system-ui,sans-serif;max-width:520px;margin:auto;background:#fff;border-radius:12px;overflow:hidden;border:1px solid #e5e7eb;">
         <div style="background:#0B0B0B;padding:26px 24px;">
           <h1 style="color:#ffffff;margin:0;font-size:20px;display:flex;align-items:center;gap:6px;">
-            <span style="color:#EEFF2E;">★</span> ${hostelName}
+            <span style="color:#EEFF2E;">★</span> ${safeHostel}
           </h1>
           <p style="color:#9CA3AF;margin:4px 0 0;font-size:13px;">Monthly Rent Notice & Reminder</p>
         </div>
         <div style="padding:24px;">
-          <p style="color:#111827;font-size:15px;margin-top:0;">Dear <strong>${tenantName}</strong>,</p>
+          <p style="color:#111827;font-size:15px;margin-top:0;">Dear <strong>${safeTenant}</strong>,</p>
           <p style="color:#4B5563;font-size:13px;line-height:1.5;">
             This is a friendly notification that your monthly accommodation fee for your room is due.
           </p>
           <table style="width:100%;border-collapse:collapse;margin:20px 0;border-radius:8px;overflow:hidden;border:1px solid #e5e7eb;">
-            ${cycleLabel ? `<tr><td style="padding:10px 14px;background:#f9fafb;color:#6B7280;font-size:13px;border-bottom:1px solid #e5e7eb;">Billing Cycle</td>
-                <td style="padding:10px 14px;background:#f9fafb;border-bottom:1px solid #e5e7eb;"><strong style="color:#111827;">${cycleLabel}</strong></td></tr>` : ''}
+            ${safeCycle ? `<tr><td style="padding:10px 14px;background:#f9fafb;color:#6B7280;font-size:13px;border-bottom:1px solid #e5e7eb;">Billing Cycle</td>
+                <td style="padding:10px 14px;background:#f9fafb;border-bottom:1px solid #e5e7eb;"><strong style="color:#111827;">${safeCycle}</strong></td></tr>` : ''}
             <tr><td style="padding:10px 14px;background:#fff;color:#6B7280;font-size:13px;border-bottom:1px solid #e5e7eb;">Room No</td>
-                <td style="padding:10px 14px;background:#fff;border-bottom:1px solid #e5e7eb;"><strong style="color:#111827;">${roomNumber}</strong></td></tr>
+                <td style="padding:10px 14px;background:#fff;border-bottom:1px solid #e5e7eb;"><strong style="color:#111827;">${safeRoom}</strong></td></tr>
             <tr><td style="padding:10px 14px;background:#f9fafb;color:#6B7280;font-size:13px;border-bottom:1px solid #e5e7eb;">Amount Due</td>
-                <td style="padding:10px 14px;background:#f9fafb;border-bottom:1px solid #e5e7eb;"><strong style="color:#0B0B0B;font-size:16px;">₹${amount.toLocaleString('en-IN')}</strong></td></tr>
+                <td style="padding:10px 14px;background:#f9fafb;border-bottom:1px solid #e5e7eb;"><strong style="color:#0B0B0B;font-size:16px;">₹${Number(amount).toLocaleString('en-IN')}</strong></td></tr>
             <tr><td style="padding:10px 14px;background:#fff;color:#6B7280;font-size:13px;">Due Date</td>
-                <td style="padding:10px 14px;background:#fff;"><strong style="color:#DC2626;">${dueDate}</strong></td></tr>
+                <td style="padding:10px 14px;background:#fff;"><strong style="color:#DC2626;">${safeDue}</strong></td></tr>
           </table>
           <p style="color:#4B5563;font-size:13px;line-height:1.5;">
             Please clear your dues via UPI, Bank Transfer or at the office counter to continue your room reservation.
           </p>
           <p style="color:#9CA3AF;font-size:12px;margin-top:24px;border-top:1px solid #e5e7eb;padding-top:14px;">
-            — ${hostelName} Management • Automated Notification
+            — ${safeHostel} Management • Automated Notification
           </p>
         </div>
       </div>
     `,
   });
+
+  if (Array.isArray(info.rejected) && info.rejected.length > 0) {
+    throw new Error(`Mail server rejected recipient address: ${info.rejected.join(', ')}`);
+  }
 }
 
 export async function sendPaymentConfirmation(

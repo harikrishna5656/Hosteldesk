@@ -19,6 +19,7 @@ import { isAllowedCorsOrigin } from './config/cors.js';
 import { startKeepAliveScheduler } from './services/keepAlive.js';
 import { startEmailRetryWorker } from './services/emailQueue.js';
 import { startSubscriptionLifecycleCron } from './services/subscriptionCron.js';
+import { startRentReminderCron } from './services/rentReminderCron.js';
 
 const app: Express = express();
 const PORT = process.env.PORT || 3001;
@@ -103,6 +104,7 @@ const server = app.listen(PORT, () => {
   startKeepAliveScheduler();
   startEmailRetryWorker();
   startSubscriptionLifecycleCron();
+  startRentReminderCron();
 });
 
 server.on('error', (err: NodeJS.ErrnoException) => {
