@@ -1,6 +1,10 @@
 import 'dotenv/config';
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import express from 'express';
+import request from 'supertest';
+import jwt from 'jsonwebtoken';
 import { supabase } from '../db/supabase.js';
+import { JWT_SECRET } from '../config/jwt.js';
 import { provisionSignupSubscription } from '../services/subscriptionService.js';
 import {
   addOneMonthUtc,
@@ -10,6 +14,8 @@ import {
 } from '../services/rentReminderCron.js';
 import { processPendingEmailRetries } from '../services/emailQueue.js';
 import { formatFloorRoomLabel } from '../services/email.js';
+import { resetDailyEmailCountForTests } from '../services/dailyEmailQuota.js';
+import emailRoutes from '../routes/email.js';
 
 const hasLiveSupabase = Boolean(
   process.env.SUPABASE_URL &&
@@ -217,19 +223,20 @@ describe.skipIf(!hasLiveSupabase)('Automated Rent Reminder Cron Integration', ()
     }
   });
 
-  it('sends automatic monthly rent reminders once per cycle for Starter+ plans, skips Free plan, and retries SMTP failures', async () => {
+  it('sends automatic monthly rent reminders for both Starter and Free plans, deduplicates, retries failures, and enforces 1000/day free cap', async () => {
+    resetDailyEmailCountForTests(0);
     const sendSpy = vi.fn(async () => {});
     const refDate = new Date('2026-12-11T09:00:00Z');
 
-    // First sweep: Starter tenant emailed, Free tenant skipped by plan
+    // First sweep: BOTH Starter-trial and Free-plan tenants receive automated monthly reminders (no subscription lock!)
     const first = await runRentReminderSweep({
       referenceDate: refDate,
       hostelIds: [starterHostelId, freeHostelId],
       sendFn: sendSpy,
     });
-    expect(first.sentCount).toBe(1);
-    expect(first.skippedPlan).toBe(1);
-    expect(sendSpy).toHaveBeenCalledTimes(1);
+    expect(first.sentCount).toBe(2);
+    expect(first.skippedDailyLimit).toBe(0);
+    expect(sendSpy).toHaveBeenCalledTimes(2);
     expect(sendSpy).toHaveBeenCalledWith(
       `resident_starter_${ts}@example.com`,
       'Starter Resident',
@@ -239,6 +246,16 @@ describe.skipIf(!hasLiveSupabase)('Automated Rent Reminder Cron Integration', ()
       'Starter Auto Hostel',
       expect.stringContaining('Dec'),
       { floor: 1, ownerWhatsapp: '9876500000' }
+    );
+    expect(sendSpy).toHaveBeenCalledWith(
+      `resident_free_${ts}@example.com`,
+      'Free Resident',
+      7000,
+      expect.any(String),
+      'F101',
+      'Free Auto Hostel',
+      expect.stringContaining('Dec'),
+      { floor: 1, ownerWhatsapp: null }
     );
 
     const { data: updatedTenant } = await supabase
@@ -251,12 +268,12 @@ describe.skipIf(!hasLiveSupabase)('Automated Rent Reminder Cron Integration', ()
     // Second sweep on same cycle: strictly deduplicated
     const second = await runRentReminderSweep({
       referenceDate: refDate,
-      hostelIds: [starterHostelId],
+      hostelIds: [starterHostelId, freeHostelId],
       sendFn: sendSpy,
     });
     expect(second.sentCount).toBe(0);
-    expect(second.skippedDuplicate).toBe(1);
-    expect(sendSpy).toHaveBeenCalledTimes(1);
+    expect(second.skippedDuplicate).toBe(2);
+    expect(sendSpy).toHaveBeenCalledTimes(2);
 
     // Failure -> retry queue -> processPendingEmailRetries
     const { data: tRetry } = await supabase
@@ -303,5 +320,34 @@ describe.skipIf(!hasLiveSupabase)('Automated Rent Reminder Cron Integration', ()
     });
     expect(retried).toBe(1);
     expect(retrySender).toHaveBeenCalledTimes(1);
+
+    // Daily 1,000 email limit guard on manual endpoint (for Free owner!)
+    resetDailyEmailCountForTests(1000);
+    const app = express();
+    app.use(express.json());
+    app.use('/api/email', emailRoutes);
+
+    const freeToken = jwt.sign(
+      { id: freeOwnerId, email: `auto_rent_free_${ts}@example.com`, name: 'Free Auto Owner', global_role: 'owner' },
+      JWT_SECRET
+    );
+    const limitRes = await request(app)
+      .post('/api/email/rent-reminder')
+      .set('Authorization', `Bearer ${freeToken}`)
+      .send({
+        hostelId: freeHostelId,
+        tenantEmail: `resident_free_${ts}@example.com`,
+        tenantName: 'Free Resident',
+        amount: 7000,
+        dueDate: '11 Dec 2026',
+        roomNumber: 'F101',
+        hostelName: 'Free Auto Hostel',
+      });
+
+    expect(limitRes.status).toBe(429);
+    expect(limitRes.body.code).toBe('DAILY_EMAIL_LIMIT_EXCEEDED');
+    expect(limitRes.body.error).toMatch(/tomorrow/i);
+
+    resetDailyEmailCountForTests(0);
   });
 });

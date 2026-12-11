@@ -1,6 +1,6 @@
 import { supabase } from '../db/supabase.js';
 import { sendRentReminder } from './email.js';
-import { getOwnerSubscriptionSummary } from './subscriptionService.js';
+import { getDailyEmailQuotaStatus, incrementDailyEmailCount } from './dailyEmailQuota.js';
 
 let rentReminderTimer: NodeJS.Timeout | null = null;
 let rentReminderBootTimer: NodeJS.Timeout | null = null;
@@ -134,20 +134,21 @@ export interface RentReminderSweepResult {
   checked: number;
   sentCount: number;
   queuedRetryCount: number;
-  skippedPlan: number;
+  skippedDailyLimit: number;
   skippedDuplicate: number;
 }
 
 export async function runRentReminderSweep(options?: {
   referenceDate?: Date;
   hostelIds?: string[];
+  dailyLimit?: number;
   sendFn?: typeof sendRentReminder;
 }): Promise<RentReminderSweepResult> {
   const result: RentReminderSweepResult = {
     checked: 0,
     sentCount: 0,
     queuedRetryCount: 0,
-    skippedPlan: 0,
+    skippedDailyLimit: 0,
     skippedDuplicate: 0,
   };
 
@@ -209,9 +210,9 @@ export async function runRentReminderSweep(options?: {
       }
     }
 
-    const ownerFeatureCache = new Map<string, boolean>();
     const refDate = options?.referenceDate || new Date();
     const sender = options?.sendFn || sendRentReminder;
+    let loggedDailyLimitWarning = false;
 
     for (const tenant of tenants as any[]) {
       const email = String(tenant.email || '').trim();
@@ -225,18 +226,6 @@ export async function runRentReminderSweep(options?: {
       const hostel = hostelMap.get(tenant.hostel_id);
       if (!hostel) continue;
 
-      let canSendReminders = ownerFeatureCache.get(hostel.owner_id);
-      if (canSendReminders === undefined) {
-        const subSummary = await getOwnerSubscriptionSummary(hostel.owner_id).catch(() => null);
-        canSendReminders = Boolean(subSummary?.features?.includes('email_reminders'));
-        ownerFeatureCache.set(hostel.owner_id, canSendReminders);
-      }
-
-      if (!canSendReminders) {
-        result.skippedPlan += 1;
-        continue;
-      }
-
       // Deduplicate by (tenant_id, cycleKey) across restarts & daily sweeps
       const { data: alreadyLogged } = await supabase
         .from('email_retry_queue')
@@ -249,6 +238,18 @@ export async function runRentReminderSweep(options?: {
 
       if (alreadyLogged && alreadyLogged.length > 0) {
         result.skippedDuplicate += 1;
+        continue;
+      }
+
+      const quota = await getDailyEmailQuotaStatus(options?.dailyLimit);
+      if (!quota.allowed) {
+        result.skippedDailyLimit += 1;
+        if (!loggedDailyLimitWarning) {
+          console.warn(
+            `[RentReminderCron] Daily limit of ${quota.limit} free emails reached (${quota.used} sent today). Remaining reminders deferred until tomorrow.`
+          );
+          loggedDailyLimitWarning = true;
+        }
         continue;
       }
 
@@ -301,6 +302,7 @@ export async function runRentReminderSweep(options?: {
           .update({ reminders_sent: Number(tenant.reminders_sent || 0) + 1 })
           .eq('id', tenant.id);
 
+        incrementDailyEmailCount();
         result.sentCount += 1;
       } catch (sendErr: any) {
         await supabase.from('email_retry_queue').insert({

@@ -52,7 +52,7 @@ const FEATURE_LABELS: Record<string, string> = {
   core: "Core rooms & resident management",
   basic_ledger: "Rent, advance & expense ledger",
   csv_export: "CSV data exports",
-  email_reminders: "Automated Gmail rent reminders",
+  email_reminders: "Automated Gmail rent reminders (up to 1,000/day free)",
   compliance_fields: "FSSAI, Hostel Reg, GST & Fire NOC tracking",
   refund_calc: "Advance refund & deduction calculator",
   multi_branch_dashboard: "Multi-branch portfolio analytics",
@@ -117,7 +117,7 @@ const FALLBACK_PLANS: PlanDefinition[] = [
     maxBeds: 10,
     maxHostels: 1,
     maxStaff: 0,
-    features: ["core", "basic_ledger", "csv_export"],
+    features: ["core", "basic_ledger", "csv_export", "email_reminders"],
   },
   {
     id: "starter",

@@ -5,7 +5,6 @@ import {
 } from '../services/subscriptionService.js';
 
 const FEATURE_REQUIRED_PLAN: Record<string, string> = {
-  email_reminders: 'starter',
   compliance_fields: 'starter',
   refund_calc: 'starter',
   staff_roles: 'growth',

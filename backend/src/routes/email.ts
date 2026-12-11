@@ -8,7 +8,7 @@ import {
 } from '../services/email.js';
 import nodemailer from 'nodemailer';
 import { authMiddleware, requireOwnerRole } from '../middleware/auth.js';
-import { requireFeature } from '../middleware/planGuard.js';
+import { getDailyEmailQuotaStatus, incrementDailyEmailCount } from '../services/dailyEmailQuota.js';
 import { supabase } from '../db/supabase.js';
 import { getUserHostelIds } from '../utils/hostelScope.js';
 import { isUUID } from '../utils/uuid.js';
@@ -81,18 +81,28 @@ router.post('/test', async (req: Request, res: Response): Promise<void> => {
   }
 });
 
-// Send rent reminder email (Starter+ feature gated, Owner-only)
+// Send rent reminder email (Free for all plans via Nodemailer; capped at 1,000 free emails/day)
 router.post(
   '/rent-reminder',
   authMiddleware,
   requireOwnerRole,
-  requireFeature('email_reminders'),
   async (req: Request, res: Response): Promise<void> => {
   try {
     const { tenantEmail, tenantName, amount, dueDate, roomNumber, hostelName, cycleLabel, floor, ownerWhatsapp, hostelId } = req.body;
 
     if (!tenantEmail || !tenantName || !amount || !dueDate || !roomNumber || !hostelName) {
       res.status(400).json({ error: 'Missing required fields for rent reminder' });
+      return;
+    }
+
+    const quota = await getDailyEmailQuotaStatus();
+    if (!quota.allowed) {
+      res.status(429).json({
+        error: `Today's daily limit of ${quota.limit.toLocaleString('en-IN')} free emails has been exceeded. Please try reminding the resident tomorrow.`,
+        code: 'DAILY_EMAIL_LIMIT_EXCEEDED',
+        used: quota.used,
+        limit: quota.limit,
+      });
       return;
     }
 
@@ -134,7 +144,13 @@ router.post(
       }
     );
 
-    res.json({ success: true, message: 'Rent reminder email sent successfully' });
+    const usedToday = incrementDailyEmailCount();
+    res.json({
+      success: true,
+      message: 'Rent reminder email sent successfully',
+      dailyUsed: usedToday,
+      dailyLimit: quota.limit,
+    });
   } catch (error) {
     console.error('Error sending rent reminder:', error);
     res.status(500).json({ error: 'Failed to send rent reminder email' });
