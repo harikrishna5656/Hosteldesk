@@ -196,20 +196,29 @@ export function verifyRazorpayWebhookSignature(rawBody: Buffer | string, signatu
   return crypto.timingSafeEqual(sigBuf, expBuf);
 }
 
+let cachedPlans: { items: PlanRecord[]; expiresAt: number } | null = null;
+const PLANS_CACHE_TTL_MS = 5 * 60 * 1000;
+
 export async function listActivePlans(): Promise<PlanRecord[]> {
+  if (cachedPlans && Date.now() < cachedPlans.expiresAt) {
+    return cachedPlans.items;
+  }
+
   const { data, error } = await supabase
     .from('plans')
-    .select('*')
+    .select('id, code, name, price_monthly, price_annual, max_beds, max_hostels, max_staff, features, is_active')
     .eq('is_active', true)
     .order('price_monthly', { ascending: true });
 
   if (error) throw error;
-  return (data || []).map((p: any) => ({
+  const items = (data || []).map((p: any) => ({
     ...p,
     price_monthly: Number(p.price_monthly),
     price_annual: Number(p.price_annual),
     features: Array.isArray(p.features) ? p.features : [],
   }));
+  cachedPlans = { items, expiresAt: Date.now() + PLANS_CACHE_TTL_MS };
+  return items;
 }
 
 export async function provisionSignupSubscription(ownerId: string): Promise<void> {

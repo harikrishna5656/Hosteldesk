@@ -1,4 +1,17 @@
 User-agent: *
-Allow: /
+Allow: /pricing
+Disallow: /billing
+Disallow: /staff
+Disallow: /rooms
+Disallow: /tenants
+Disallow: /payments
+Disallow: /expenses
+Disallow: /notifications
+Disallow: /getting-started
+Disallow: /how-to-guides
+Disallow: /contact-us
+Disallow: /login
+Disallow: /signup
+Disallow: /api/
 
-Sitemap: https://pg-palace-60.lovable.app/sitemap.xml
+Sitemap: https://hosteldesk.in/sitemap.xml

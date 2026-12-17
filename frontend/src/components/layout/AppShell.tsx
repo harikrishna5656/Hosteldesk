@@ -1,18 +1,25 @@
 import { Link, Outlet, useRouterState, useNavigate } from "@tanstack/react-router";
 import { LayoutDashboard, BedDouble, Users, Wallet, Receipt, Bell, CreditCard, UserCog, Moon, Sun, Menu, X, LogOut, Play, BookOpen, Headset, Sparkles, ArrowRight } from "lucide-react";
-import { Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Toaster } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { useHostel } from "@/lib/hostelContext";
 import { usePlan } from "@/hooks/usePlan";
-import { UpgradeModal } from "@/components/dialogs/UpgradeModal";
-import { ProfileDialog } from "@/components/dialogs/ProfileDialog";
 import { getTenantCycleInfo } from "@/lib/rentCycle";
 import { HostelSwitcher } from "./HostelSwitcher";
 import { BrandLogo } from "@/components/brand/BrandLogo";
-import { SplashScreen } from "@/components/brand/SplashScreen";
 import { AppShellSkeleton, AuthFormSkeleton, RoutePendingSkeleton } from "@/components/ui-kit/PageSkeletons";
 import { useSectionTransition } from "@/hooks/use-section-transition";
+
+const UpgradeModal = lazy(() =>
+  import("@/components/dialogs/UpgradeModal").then((m) => ({ default: m.UpgradeModal }))
+);
+const ProfileDialog = lazy(() =>
+  import("@/components/dialogs/ProfileDialog").then((m) => ({ default: m.ProfileDialog }))
+);
+const SplashScreen = lazy(() =>
+  import("@/components/brand/SplashScreen").then((m) => ({ default: m.SplashScreen }))
+);
 
 
 const ownerNav = [
@@ -64,6 +71,9 @@ export function AppShell() {
   const [mounted, setMounted] = useState(false);
   const [showSplash, setShowSplash] = useState(true);
   const path = useRouterState({ select: (s) => s.location.pathname });
+  const isNotFound = useRouterState({
+    select: (s) => s.matches.length <= 1,
+  });
   const isRouterPending = useRouterState({ select: (s) => s.status === "pending" });
   const { isAuthenticated, user, logout } = useAuth();
   const isStaff = user?.globalRole === "staff";
@@ -99,12 +109,24 @@ export function AppShell() {
   }, [path, isPublicPage, triggerPageTransition]);
 
   useEffect(() => {
+    if (isNotFound) return;
     if (mounted && !isAuthenticated && !isPublicPage) {
       navigate({ to: "/login" });
     } else if (mounted && isAuthenticated && isStaff && !STAFF_ALLOWED_PATHS.has(path)) {
       navigate({ to: "/rooms" });
     }
-  }, [mounted, isAuthenticated, isPublicPage, isStaff, path, navigate]);
+  }, [mounted, isNotFound, isAuthenticated, isPublicPage, isStaff, path, navigate]);
+
+  if (isNotFound || path === "/pricing") {
+    return (
+      <>
+        <Suspense fallback={<RoutePendingSkeleton />}>
+          <Outlet />
+        </Suspense>
+        {mounted && <Toaster position="top-right" richColors closeButton />}
+      </>
+    );
+  }
 
   if (!mounted) {
     return isPublicPage ? (
@@ -116,21 +138,14 @@ export function AppShell() {
     );
   }
 
-  if (path === "/pricing") {
-    return (
-      <>
-        <Suspense fallback={<RoutePendingSkeleton />}>
-          <Outlet />
-        </Suspense>
-        <Toaster position="top-right" richColors closeButton />
-      </>
-    );
-  }
-
   if (isAuthPage) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-background text-foreground p-4">
-        {showSplash && <SplashScreen onFinish={() => setShowSplash(false)} />}
+        {showSplash && (
+          <Suspense fallback={null}>
+            <SplashScreen onFinish={() => setShowSplash(false)} />
+          </Suspense>
+        )}
         <Suspense fallback={<AuthFormSkeleton />}>
           <Outlet />
         </Suspense>
@@ -142,7 +157,11 @@ export function AppShell() {
   if (!isAuthenticated) {
     return (
       <>
-        {showSplash && <SplashScreen onFinish={() => setShowSplash(false)} />}
+        {showSplash && (
+          <Suspense fallback={null}>
+            <SplashScreen onFinish={() => setShowSplash(false)} />
+          </Suspense>
+        )}
         <AppShellSkeleton />
       </>
     );
@@ -153,7 +172,11 @@ export function AppShell() {
 
   return (
     <div className="min-h-screen flex bg-background text-foreground">
-      {showSplash && <SplashScreen onFinish={() => setShowSplash(false)} />}
+      {showSplash && (
+        <Suspense fallback={null}>
+          <SplashScreen onFinish={() => setShowSplash(false)} />
+        </Suspense>
+      )}
       {/* Desktop sidebar - Midnight Black theme with Highlighter Yellow active state */}
       <aside className="hidden lg:flex w-64 shrink-0 flex-col border-r border-[#1F1F1F] bg-[#0B0B0B] text-white sticky top-0 h-screen z-30">
         <Brand />
@@ -412,8 +435,14 @@ export function AppShell() {
           </div>
         </nav>
       </div>
-      <ProfileDialog open={profileOpen} onClose={() => setProfileOpen(false)} />
-      <UpgradeModal />
+      {profileOpen && (
+        <Suspense fallback={null}>
+          <ProfileDialog open={profileOpen} onClose={() => setProfileOpen(false)} />
+        </Suspense>
+      )}
+      <Suspense fallback={null}>
+        <UpgradeModal />
+      </Suspense>
       <Toaster position="top-right" richColors closeButton />
     </div>
   );

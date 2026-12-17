@@ -15,6 +15,7 @@ import { AppShell } from "@/components/layout/AppShell";
 import { AuthProvider } from "@/lib/auth";
 import { PlanProvider } from "@/lib/planContext";
 import { HostelProvider } from "@/lib/hostelContext";
+import { SITE_URL } from "@/lib/seo";
 
 function NotFoundComponent() {
   return (
@@ -85,12 +86,14 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
       { title: "HostelDesk — Hostel & PG Property Management" },
       { name: "description", content: "Modern property management for hostels and PGs. Track rooms, tenants, payments and expenses in one place." },
+      { name: "robots", content: "noindex,nofollow" },
+      { property: "og:site_name", content: "HostelDesk" },
       { property: "og:title", content: "HostelDesk — Hostel & PG Property Management" },
       { property: "og:description", content: "Modern property management for hostels and PGs. Track rooms, tenants, payments and expenses in one place." },
       { name: "twitter:title", content: "HostelDesk — Hostel & PG Property Management" },
       { name: "twitter:description", content: "Modern property management for hostels and PGs. Track rooms, tenants, payments and expenses in one place." },
-      { property: "og:image", content: "/logo.png" },
-      { name: "twitter:image", content: "/logo.png" },
+      { property: "og:image", content: `${SITE_URL}/logo.png` },
+      { name: "twitter:image", content: `${SITE_URL}/logo.png` },
       { name: "twitter:card", content: "summary_large_image" },
       { property: "og:type", content: "website" },
       { name: "google-site-verification", content: "_NaXdoso2_A6JUFpJEwukOJMS4six19fpIn0OQUpNMY" },

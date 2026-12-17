@@ -26,6 +26,10 @@ const PORT = process.env.PORT || 3001;
 
 app.set('trust proxy', 1);
 app.use(helmet());
+app.use((_req: Request, res: Response, next: NextFunction) => {
+  res.setHeader('Cache-Control', 'no-store');
+  next();
+});
 app.use(cookieParser());
 app.use(
   cors({

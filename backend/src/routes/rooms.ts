@@ -50,9 +50,12 @@ router.get('/', async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
-    const { hostelId } = req.query;
+    const { hostelId, limit, offset } = req.query;
 
-    let query = supabase.from('rooms').select('*').order('room_number', { ascending: true });
+    let query = supabase
+      .from('rooms')
+      .select('id, hostel_id, room_number, type, capacity, occupied, rent, floor, status')
+      .order('room_number', { ascending: true });
     
     // Scoped filtering
     if (hostelId && hostelId !== 'all' && isUUID(hostelId)) {
@@ -63,6 +66,12 @@ router.get('/', async (req: Request, res: Response): Promise<void> => {
       query = query.eq('hostel_id', hostelId);
     } else {
       query = query.in('hostel_id', ownedHostelIds);
+    }
+
+    const parsedLimit = Number(limit);
+    const parsedOffset = Math.max(0, Number(offset) || 0);
+    if (Number.isInteger(parsedLimit) && parsedLimit > 0) {
+      query = query.range(parsedOffset, parsedOffset + Math.min(500, parsedLimit) - 1);
     }
 
     const { data, error } = await query;
