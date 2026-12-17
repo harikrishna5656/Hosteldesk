@@ -33,6 +33,12 @@ export function BrandLogo({
     lg: "text-xl",
   }[size];
 
+  const pixelSize = {
+    sm: 20,
+    md: 24,
+    lg: 32,
+  }[size];
+
   const textCls = textColor === "white" ? "text-white" : "text-foreground";
   const subCls = textColor === "white" ? "text-[#9CA3AF]" : "text-muted-foreground";
 
@@ -44,7 +50,10 @@ export function BrandLogo({
       >
         <img
           src="/logo-icon.png"
-          alt="HostelDesk"
+          alt="HostelDesk Logo"
+          width={pixelSize}
+          height={pixelSize}
+          fetchPriority="high"
           className={`${imgDimensions} object-contain`}
           loading="eager"
         />

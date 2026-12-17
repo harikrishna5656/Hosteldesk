@@ -1,7 +1,13 @@
-hosteldesk.in, www.hosteldesk.in, app.hosteldesk.in {
+www.hosteldesk.in {
+	redir https://hosteldesk.in{uri} permanent
+}
+
+hosteldesk.in, app.hosteldesk.in {
+	encode zstd gzip
 	reverse_proxy frontend:3000
 }
 
 api.hosteldesk.in {
+	encode zstd gzip
 	reverse_proxy backend:3001
 }

@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/lib/auth";
 import { API_URL } from "@/lib/apiConfig";
 
@@ -92,39 +93,91 @@ interface PlanContextValue {
   refreshSubscription: () => Promise<void>;
 }
 
-const DEFAULT_LIMITS = { beds: 10, hostels: 1, staff: 0 };
+export const DEFAULT_LIMITS = { beds: 10, hostels: 1, staff: 0 };
 const DEFAULT_USAGE = { beds: 0, hostels: 0, staff: 0 };
 const DEFAULT_ADDON = { priceMonthly: 1499, priceAnnual: 14990, bedsPerAddon: 150 };
+
+export const DEFAULT_PLANS: PlanDefinition[] = [
+  {
+    id: "free",
+    code: "free",
+    name: "Free",
+    priceMonthly: 0,
+    priceAnnual: 0,
+    maxBeds: 10,
+    maxHostels: 1,
+    maxStaff: 0,
+    features: ["core", "basic_ledger", "csv_export", "email_reminders"],
+  },
+  {
+    id: "starter",
+    code: "starter",
+    name: "Starter",
+    priceMonthly: 299,
+    priceAnnual: 2990,
+    maxBeds: 30,
+    maxHostels: 1,
+    maxStaff: 1,
+    features: ["core", "basic_ledger", "csv_export", "email_reminders", "compliance_fields", "refund_calc"],
+  },
+  {
+    id: "growth",
+    code: "growth",
+    name: "Growth",
+    priceMonthly: 599,
+    priceAnnual: 5990,
+    maxBeds: 75,
+    maxHostels: 2,
+    maxStaff: 3,
+    features: ["core", "basic_ledger", "csv_export", "email_reminders", "compliance_fields", "refund_calc"],
+  },
+  {
+    id: "pro",
+    code: "pro",
+    name: "Pro",
+    priceMonthly: 999,
+    priceAnnual: 9990,
+    maxBeds: 150,
+    maxHostels: 5,
+    maxStaff: 10,
+    features: ["core", "basic_ledger", "csv_export", "email_reminders", "compliance_fields", "refund_calc", "multi_branch_dashboard", "priority_support"],
+  },
+];
 
 const PlanContext = createContext<PlanContextValue | undefined>(undefined);
 
 export function PlanProvider({ children }: { children: React.ReactNode }) {
   const { isAuthenticated, user } = useAuth();
   const [subscription, setSubscription] = useState<SubscriptionState | null>(null);
-  const [plans, setPlans] = useState<PlanDefinition[]>([]);
-  const [gstPercent, setGstPercent] = useState<number>(18);
-  const [extraPropertyAddon, setExtraPropertyAddon] = useState(DEFAULT_ADDON);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [planError, setPlanError] = useState<string | null>(null);
   const [upgradePrompt, setUpgradePrompt] = useState<PlanLimitDetail | null>(null);
 
-  const fetchPlans = useCallback(async () => {
-    if (!API_URL) return;
-    try {
+  const plansQuery = useQuery({
+    queryKey: ["plans", API_URL],
+    enabled: Boolean(API_URL) && typeof window !== "undefined",
+    staleTime: 5 * 60_000,
+    queryFn: async () => {
       const res = await fetch(`${API_URL}/api/plans`);
-      if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data?.plans)) setPlans(data.plans);
-        if (typeof data?.gstPercent === "number") setGstPercent(data.gstPercent);
-        if (data?.extraPropertyAddon) setExtraPropertyAddon(data.extraPropertyAddon);
-        setPlanError(null);
-      } else {
+      if (!res.ok) {
         setPlanError(`Billing endpoints are not active on ${API_URL} (HTTP ${res.status}).`);
+        return null;
       }
-    } catch {
-      setPlanError(`Unable to reach backend billing API at ${API_URL}.`);
-    }
-  }, []);
+      const data = await res.json();
+      setPlanError(null);
+      return data as {
+        plans?: PlanDefinition[];
+        gstPercent?: number;
+        extraPropertyAddon?: typeof DEFAULT_ADDON;
+      };
+    },
+  });
+
+  const plans = Array.isArray(plansQuery.data?.plans) && plansQuery.data.plans.length > 0
+    ? plansQuery.data.plans
+    : DEFAULT_PLANS;
+  const gstPercent = typeof plansQuery.data?.gstPercent === "number" ? plansQuery.data.gstPercent : 18;
+  const extraPropertyAddon = plansQuery.data?.extraPropertyAddon || DEFAULT_ADDON;
 
   const refreshSubscription = useCallback(async () => {
     if (!API_URL || !isAuthenticated || !user?.token || user.globalRole === "staff") {
@@ -149,10 +202,6 @@ export function PlanProvider({ children }: { children: React.ReactNode }) {
       setIsLoading(false);
     }
   }, [isAuthenticated, user?.token, user?.globalRole]);
-
-  useEffect(() => {
-    void fetchPlans();
-  }, [fetchPlans]);
 
   useEffect(() => {
     void refreshSubscription();

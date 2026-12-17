@@ -26,6 +26,7 @@ export const subscriptionRouter = Router();
 plansRouter.get('/', async (_req: Request, res: Response): Promise<void> => {
   try {
     const plans = await listActivePlans();
+    res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
     res.json({
       plans: plans.map((p) => ({
         id: p.id,
@@ -198,8 +199,20 @@ subscriptionRouter.post(
         pricing,
       });
     } catch (err: any) {
-      console.error('[Subscription checkout error]:', err?.message || err);
-      res.status(500).json({ error: err?.message || 'Failed to initiate checkout', code: 'CHECKOUT_ERROR' });
+      const gatewayDesc = err?.error?.description;
+      const gatewayStatus = Number(err?.statusCode);
+      const status =
+        gatewayStatus === 429
+          ? 429
+          : gatewayStatus >= 400 && gatewayStatus < 500
+            ? 400
+            : 500;
+      const msg =
+        gatewayStatus === 429
+          ? 'Payment gateway is temporarily busy (rate limit). Please wait a few seconds and try again.'
+          : gatewayDesc || err?.message || 'Failed to initiate checkout';
+      console.error('[Subscription checkout error]:', msg, err);
+      res.status(status).json({ error: msg, code: err?.error?.code || 'CHECKOUT_ERROR' });
     }
   }
 );

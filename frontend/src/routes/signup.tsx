@@ -5,14 +5,16 @@ import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { BrandLogo } from "@/components/brand/BrandLogo";
 import { AuthFormSkeleton } from "@/components/ui-kit/PageSkeletons";
+import { buildSeoHead } from "@/lib/seo";
 
 export const Route = createFileRoute("/signup")({
-  head: () => ({
-    meta: [
-      { title: "Sign up — HostelDesk" },
-      { name: "description", content: "Create a HostelDesk PG Management account." },
-    ],
-  }),
+  head: () =>
+    buildSeoHead({
+      title: "Sign up — HostelDesk",
+      description: "Create your HostelDesk PG management account with a 14-day Starter trial.",
+      path: "/signup",
+      noIndex: true,
+    }),
   pendingComponent: AuthFormSkeleton,
   component: SignupPage,
 });

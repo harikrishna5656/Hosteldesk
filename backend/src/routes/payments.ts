@@ -24,9 +24,12 @@ router.get('/', async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
-    const { hostelId } = req.query;
+    const { hostelId, limit, offset } = req.query;
 
-    let query = supabase.from('payments').select('*').order('date', { ascending: false });
+    let query = supabase
+      .from('payments')
+      .select('id, hostel_id, tenant_id, tenant_name, room_number, amount, method, type, notes, date')
+      .order('date', { ascending: false });
     if (hostelId && hostelId !== 'all' && isUUID(hostelId)) {
       if (!ownedHostelIds.includes(String(hostelId))) {
         res.json([]);
@@ -35,6 +38,12 @@ router.get('/', async (req: Request, res: Response): Promise<void> => {
       query = query.eq('hostel_id', hostelId);
     } else {
       query = query.in('hostel_id', ownedHostelIds);
+    }
+
+    const parsedLimit = Number(limit);
+    const parsedOffset = Math.max(0, Number(offset) || 0);
+    if (Number.isInteger(parsedLimit) && parsedLimit > 0) {
+      query = query.range(parsedOffset, parsedOffset + Math.min(500, parsedLimit) - 1);
     }
 
     const { data, error } = await query;

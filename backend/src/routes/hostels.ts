@@ -78,7 +78,7 @@ router.get('/portfolio/summary', requireOwnerRole, async (req: Request, res: Res
     // Live Supabase query
     const { data: hostels, error: hError } = await supabase
       .from('hostels')
-      .select('*')
+      .select('id, name, code, type, city')
       .eq('owner_id', userId);
 
     if (hError) throw hError;
@@ -87,7 +87,7 @@ router.get('/portfolio/summary', requireOwnerRole, async (req: Request, res: Res
     const hostelIds = (hostels || []).map((h) => h.id);
     const { data: rooms } = await supabase
       .from('rooms')
-      .select('*')
+      .select('hostel_id, capacity, occupied')
       .in('hostel_id', hostelIds);
 
     const totalRooms = (rooms || []).length;
@@ -154,7 +154,9 @@ router.get('/', async (req: Request, res: Response): Promise<void> => {
 
     const { data, error } = await supabase
       .from('hostels')
-      .select('*')
+      .select(
+        'id, owner_id, name, code, type, address, city, state, pincode, contact_phone, contact_email, hostel_registration_number, fssai_registration_number, fssai_valid_upto, gst_number, fire_noc_number, monthly_target_revenue, created_at'
+      )
       .in('id', accessibleIds)
       .order('created_at', { ascending: true });
 

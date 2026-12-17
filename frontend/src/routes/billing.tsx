@@ -18,6 +18,7 @@ import { toast } from "sonner";
 import { SectionHeader } from "@/components/ui-kit/SectionHeader";
 import { RoutePendingSkeleton } from "@/components/ui-kit/PageSkeletons";
 import { usePlan, type PlanDefinition } from "@/hooks/usePlan";
+import { DEFAULT_PLANS } from "@/lib/planContext";
 import { useAuth } from "@/lib/auth";
 import { useHostel } from "@/lib/hostelContext";
 import { API_URL } from "@/lib/apiConfig";
@@ -107,58 +108,11 @@ function UsageBar({
   );
 }
 
-const FALLBACK_PLANS: PlanDefinition[] = [
-  {
-    id: "free",
-    code: "free",
-    name: "Free",
-    priceMonthly: 0,
-    priceAnnual: 0,
-    maxBeds: 10,
-    maxHostels: 1,
-    maxStaff: 0,
-    features: ["core", "basic_ledger", "csv_export", "email_reminders"],
-  },
-  {
-    id: "starter",
-    code: "starter",
-    name: "Starter",
-    priceMonthly: 299,
-    priceAnnual: 2990,
-    maxBeds: 30,
-    maxHostels: 1,
-    maxStaff: 1,
-    features: ["core", "basic_ledger", "csv_export", "email_reminders", "compliance_fields", "refund_calc"],
-  },
-  {
-    id: "growth",
-    code: "growth",
-    name: "Growth",
-    priceMonthly: 599,
-    priceAnnual: 5990,
-    maxBeds: 75,
-    maxHostels: 2,
-    maxStaff: 3,
-    features: ["core", "basic_ledger", "csv_export", "email_reminders", "compliance_fields", "refund_calc"],
-  },
-  {
-    id: "pro",
-    code: "pro",
-    name: "Pro",
-    priceMonthly: 999,
-    priceAnnual: 9990,
-    maxBeds: 150,
-    maxHostels: 5,
-    maxStaff: 10,
-    features: ["core", "basic_ledger", "csv_export", "email_reminders", "compliance_fields", "refund_calc", "multi_branch_dashboard", "priority_support"],
-  },
-];
-
 function BillingPage() {
   const { user } = useAuth();
   const { hostels, allRooms } = useHostel();
   const { subscription, plans, gstPercent, extraPropertyAddon, isLoading, planError, refreshSubscription } = usePlan();
-  const displayPlans = plans.length > 0 ? plans : FALLBACK_PLANS;
+  const displayPlans = plans.length > 0 ? plans : DEFAULT_PLANS;
   const fallbackBedsUsed = allRooms.reduce((sum, r) => sum + (Number(r.capacity) || 0), 0);
 
   const [cycle, setCycle] = useState<"monthly" | "annual">("monthly");

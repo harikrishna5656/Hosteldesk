@@ -66,12 +66,42 @@ async function normalizeCatastrophicSsrResponse(response: Response): Promise<Res
   return brandedErrorResponse();
 }
 
+function applyHtmlCacheControl(response: Response, pathname: string): Response {
+  const contentType = response.headers.get("content-type") ?? "";
+  if (!contentType.includes("text/html")) return response;
+
+  const headers = new Headers(response.headers);
+  if (response.status === 200 && pathname === "/pricing") {
+    headers.set("Cache-Control", "public, max-age=300, stale-while-revalidate=3600");
+  } else {
+    headers.set("Cache-Control", "private, no-store");
+  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
     try {
+      const url = new URL(request.url);
+      if (
+        (request.method === "GET" || request.method === "HEAD") &&
+        url.pathname.length > 1 &&
+        url.pathname.endsWith("/") &&
+        !url.pathname.startsWith("/api/")
+      ) {
+        url.pathname = url.pathname.replace(/\/+$/, "");
+        return Response.redirect(url.toString(), 301);
+      }
+
       const handler = await getServerEntry();
-      const response = await handler.fetch(request, env, ctx);
-      return await normalizeCatastrophicSsrResponse(response);
+      const response = await normalizeCatastrophicSsrResponse(
+        await handler.fetch(request, env, ctx),
+      );
+      return applyHtmlCacheControl(response, url.pathname);
     } catch (error) {
       console.error(error);
       return brandedErrorResponse();

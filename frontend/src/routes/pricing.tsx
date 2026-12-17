@@ -5,19 +5,7 @@ import { BrandLogo } from "@/components/brand/BrandLogo";
 import { usePlan } from "@/hooks/usePlan";
 import { useAuth } from "@/lib/auth";
 import { formatINR } from "@/lib/mockData";
-
-export const Route = createFileRoute("/pricing")({
-  head: () => ({
-    meta: [
-      { title: "Pricing — HostelDesk PG & Hostel Management" },
-      {
-        name: "description",
-        content: "Flat pricing. No per-bed charges. No hidden fees. Starts at Rs 299/month.",
-      },
-    ],
-  }),
-  component: PricingPage,
-});
+import { buildSeoHead, SITE_URL } from "@/lib/seo";
 
 const FAQS = [
   {
@@ -37,6 +25,59 @@ const FAQS = [
     a: "Yes. On Pro you can add extra properties at Rs 1,499/month (or Rs 14,990/year) for +150 beds and +1 branch each.",
   },
 ];
+
+export const Route = createFileRoute("/pricing")({
+  head: () =>
+    buildSeoHead({
+      title: "Hostel & PG Management Pricing — HostelDesk",
+      description:
+        "Flat PG & hostel management software pricing from ₹0/mo. Manage beds, residents, rent cycles, GST billing & reminders with zero per-bed fees.",
+      path: "/pricing",
+      jsonLd: [
+        {
+          "@type": "Organization",
+          name: "HostelDesk",
+          url: SITE_URL,
+          logo: `${SITE_URL}/logo-icon.png`,
+        },
+        {
+          "@type": "WebSite",
+          name: "HostelDesk",
+          url: SITE_URL,
+        },
+        {
+          "@type": "BreadcrumbList",
+          itemListElement: [
+            { "@type": "ListItem", position: 1, name: "HostelDesk", item: SITE_URL },
+            { "@type": "ListItem", position: 2, name: "Pricing", item: `${SITE_URL}/pricing` },
+          ],
+        },
+        {
+          "@type": "SoftwareApplication",
+          name: "HostelDesk",
+          applicationCategory: "BusinessApplication",
+          operatingSystem: "Web",
+          url: `${SITE_URL}/pricing`,
+          offers: {
+            "@type": "AggregateOffer",
+            priceCurrency: "INR",
+            lowPrice: "0",
+            highPrice: "999",
+            offerCount: "4",
+          },
+        },
+        {
+          "@type": "FAQPage",
+          mainEntity: FAQS.map((f) => ({
+            "@type": "Question",
+            name: f.q,
+            acceptedAnswer: { "@type": "Answer", text: f.a },
+          })),
+        },
+      ],
+    }),
+  component: PricingPage,
+});
 
 function PricingPage() {
   const { plans, gstPercent } = usePlan();
@@ -166,6 +207,17 @@ function PricingPage() {
           </div>
         </section>
       </main>
+
+      <footer className="border-t border-border bg-card/60 mt-12">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-muted-foreground">
+          <p>© {new Date().getUTCFullYear()} HostelDesk. Hostel &amp; PG Property Management.</p>
+          <nav aria-label="Footer navigation" className="flex items-center gap-4">
+            <Link to="/pricing" className="hover:text-foreground">Pricing</Link>
+            <Link to="/login" className="hover:text-foreground">Sign in</Link>
+            <Link to="/signup" className="hover:text-foreground">Start Free Trial</Link>
+          </nav>
+        </div>
+      </footer>
     </div>
   );
 }

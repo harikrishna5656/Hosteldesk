@@ -21,10 +21,11 @@ import {
 import { formatINR } from "@/lib/mockData";
 import { useAuth } from "@/lib/auth";
 import { useHostel } from "@/lib/hostelContext";
-import { AddHostelDialog } from "@/components/dialogs/AddHostelDialog";
 import { getTenantCycleInfo } from "@/lib/rentCycle";
-
 const DashboardCharts = lazy(() => import("@/components/charts/DashboardCharts"));
+const AddHostelDialog = lazy(() =>
+  import("@/components/dialogs/AddHostelDialog").then((m) => ({ default: m.AddHostelDialog }))
+);
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -444,7 +445,11 @@ function Dashboard() {
         </div>
       </div>
 
-      <AddHostelDialog open={showAddHostel} onClose={() => setShowAddHostel(false)} />
+      {showAddHostel && (
+        <Suspense fallback={null}>
+          <AddHostelDialog open={showAddHostel} onClose={() => setShowAddHostel(false)} />
+        </Suspense>
+      )}
     </div>
   );
 }
